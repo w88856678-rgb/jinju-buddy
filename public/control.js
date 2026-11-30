@@ -483,7 +483,9 @@ function updateLook() {
   if (shareHost && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = shareHost;
   const onlyHere = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   el('stage-link-label').textContent = onlyHere ? '本机预览' : '投影地址';
-  el('copy-url').disabled = onlyHere;
+  const copyLabel = onlyHere ? '复制本机观众屏地址' : '复制大屏地址';
+  el('copy-url').setAttribute('aria-label', copyLabel);
+  el('copy-url').title = copyLabel;
   el('local-link-note').hidden = !onlyHere;
   shareUrl = url.href;
   el('stage-url').href = shareUrl;
@@ -1091,7 +1093,7 @@ el('copy-url').onclick = async () => {
       tmp.remove();
       if (!ok) throw new Error();
     }
-    toast('大屏地址已复制');
+    toast(el('local-link-note').hidden ? '大屏地址已复制' : '本机观众屏地址已复制，仅在这台电脑可用。');
   } catch {
     const range = document.createRange();
     range.selectNodeContents(el('stage-url'));

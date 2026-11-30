@@ -39,7 +39,7 @@ try {
   const desk = await openPage('control', -50000);
   await desk.locator('#no-projector').waitFor();
   assert.equal(await desk.locator('#stage-link-label').innerText(), '本机预览');
-  assert(await desk.locator('#copy-url').isDisabled());
+  assert(await desk.getByRole('button', { name: '复制本机观众屏地址' }).isEnabled());
   const screens = await Promise.all([openPage('stage', -50000), openPage('stage', 50000)]);
   const receipt = async (n, version) => {
     const s = await (await app.call('control')).json();
