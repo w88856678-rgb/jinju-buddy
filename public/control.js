@@ -490,6 +490,12 @@ function updateLook() {
   const url = new URL(base + '/stage', location.origin);
   url.searchParams.set('look', look);
   el('open-stage').href = url.href;
+  const external = el('public-stage-url');
+  const shared = new URL(external.href);
+  if (look === 'dark') shared.searchParams.delete('look');
+  else shared.searchParams.set('look', look);
+  external.href = shared.href;
+  external.textContent = shared.href;
   if (shareHost && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = shareHost;
   const onlyHere = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   el('stage-link-label').textContent = onlyHere ? '本机预览' : '投影地址';
@@ -524,6 +530,7 @@ function readPresence(s) {
 function snapshot(s) {
   applyLiveClear(s.liveTranscriptBoundary);
   el('demo-notice').hidden = !s.publicDemo;
+  el('public-share').hidden = !(s.publicDemo && base === '/e/public-demo');
   document.querySelectorAll('[data-event]').forEach((n) => (n.textContent = s.name));
   mapping = s.mapping;
   rows.clear();
@@ -1134,27 +1141,30 @@ el('transcript-form').onsubmit = async (e) => {
     submit.disabled = false;
   }
 };
-el('copy-url').onclick = async () => {
+async function copyStageAddress(link, notice) {
   try {
-    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(shareUrl);
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(link.href);
     else {
       const tmp = node('textarea');
-      tmp.value = shareUrl;
+      tmp.value = link.href;
       document.body.append(tmp);
       tmp.select();
       const ok = document.execCommand('copy');
       tmp.remove();
       if (!ok) throw new Error();
     }
-    toast(el('local-link-note').hidden ? '大屏地址已复制' : '本机观众屏地址已复制，仅在这台电脑可用。');
+    toast(notice);
   } catch {
     const range = document.createRange();
-    range.selectNodeContents(el('stage-url'));
+    range.selectNodeContents(link);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
     toast('已选中大屏地址，可复制');
   }
-};
+}
+el('copy-url').onclick = () => copyStageAddress(el('stage-url'),
+  el('local-link-note').hidden ? '大屏地址已复制' : '本机观众屏地址已复制，仅在这台电脑可用。');
+el('copy-public-url').onclick = () => copyStageAddress(el('public-stage-url'), '外部观众链接已复制');
 el('paste-open').onclick = () => {
   el('paste-form').hidden = !el('paste-form').hidden;
   el('paste-open').setAttribute('aria-expanded', String(!el('paste-form').hidden));

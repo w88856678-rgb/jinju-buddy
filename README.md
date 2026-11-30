@@ -5,12 +5,11 @@
 ## 打开公网体验
 
 - [体验首页](https://w88856678-rgb.github.io/jinju-buddy/)
-- [前台观众屏](https://w88856678-rgb.github.io/jinju-buddy/?view=stage)，无需登录。
-- [后台体验控台](https://w88856678-rgb.github.io/jinju-buddy/?view=control)，点开即可手写金句、粘贴发言、用浏览器麦克风收音，或上传总结二维码。发送后在观众屏确认效果。
+- [外部观众屏](https://w88856678-rgb.github.io/jinju-buddy/audience.html)，打开即可看现场金句和 Buddy 动效。控台 LED 监看下可复制同一个「外部观众」链接。
+- [工作人员控台](http://localhost:4195/e/public-demo/control)，在运行后台的 Mac 上打开。
+- [完整动效演示](https://w88856678-rgb.github.io/jinju-buddy/#demo)，可随时回看。
 
-所有访客共用这场公开体验，逐字稿、候选和上屏内容彼此可见。请使用演示材料。全场每天共享 24 小时云端收音和 10,000 次 Hy4 请求，按北京时间零点更新。手写上屏可持续使用。
-
-GitHub Pages 提供固定入口和观众屏动效样片。主机上的 Node 服务保存活动记录、调用腾讯云语音识别和 Hy4，并通过 WebSocket 同步两屏。体验服务依赖主机开机联网。端点由主机在隧道重新注册后更新。
+开场时保持 Mac 登录、唤醒、联网。外部观众通过只读网关接收上屏内容，画面回执返回 Mac 控台。GitHub Pages 地址固定，Mac 定期检查公网连接，必要时重新注册临时隧道并更新入口。重新连接期间，观众可留在原页等待。体验场共用每天 24 小时云端收音和 10,000 次 Hy4 请求，按北京时间零点更新。
 
 ## 自己运行
 

@@ -8,21 +8,19 @@
   <title>金句 Buddy · 公网体验</title>
   <link rel="icon" href="./assets/red-flower.png" type="image/png">
   <link rel="stylesheet" href="./site.css">
-  <script src="./site.js" type="module"></script>
+  <script src="./site.js?v=audience-1" type="module"></script>
 </head>
 <body>
   <header><div class="brand"><img src="./assets/red-flower.png" alt="" width="42" height="42"><span>金句 Buddy</span></div></header>
   <main>
     <h1>现场金句体验</h1>
-    <p>在控台收音、选句、发送。用手机或另一台电脑打开观众屏，就能看到同一句金句。</p>
+    <p>现场工作人员点选金句后，你可以在这里同步看到金句和 Buddy 动效。</p>
     <nav aria-label="体验入口">
-      <a class="button primary" href="?view=control">进入体验控台 <span aria-hidden="true">↗</span></a>
-      <a class="button" href="?view=stage">打开观众屏 <span aria-hidden="true">↗</span></a>
+      <a class="button primary" href="./audience.html">打开实时观众屏 <span aria-hidden="true">↗</span></a>
+      <a class="button" href="#demo">观看动效演示</a>
     </nav>
-    <p class="note">两个入口都可直接打开。所有访客共用一场体验，发言和上屏内容彼此可见。</p>
-    <p id="status" role="status" hidden></p>
-    <button id="retry" type="button" hidden>重新连接</button>
-    <figure>
+    <p class="note" id="operator" hidden>工作人员请在运行后台的 Mac 上<a href="http://localhost:4195/e/public-demo/control">打开本机控台</a>。</p>
+    <figure id="demo">
       <video controls muted loop playsinline preload="metadata" poster="./assets/stage-poster.png?v=uhd-1" aria-label="Buddy 打招呼、待场、思考出金句、连续换句和递花出二维码的完整演示">
         <source src="./assets/buddy-stage.mp4?v=return-flower-1" type="video/mp4">
       </video>

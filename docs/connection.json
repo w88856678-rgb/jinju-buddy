@@ -1,4 +1,5 @@
 {
-  "origin": "https://changing-respond-edges-organic.trycloudflare.com",
-  "event": "public-demo"
+  "origin": "https://wit-whats-big-thats.trycloudflare.com",
+  "event": "public-demo",
+  "audienceOnly": true
 }
