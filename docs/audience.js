@@ -1,4 +1,4 @@
-import { createScene } from './live/scene.js?v=hd-ready-1';
+import { createScene } from './live/scene.js?v=hd-ready-2';
 import { motionAssets, newScreenId } from './live/display-assets.js?v=hd-ready-1';
 import { stageLook, fontReady } from './live/led-layout.js';
 import { setClock, serverNow, setQr } from './live/ui.js';
@@ -46,10 +46,18 @@ function receipt(visible = !document.hidden && connected) {
 scene.onAssets(() => {
   if (connected && !document.hidden) receipt();
 });
+function inlineQr(value) {
+  if (typeof value !== 'string' || !value || value.length > 16000) return null;
+  try {
+    return new Blob([Uint8Array.from(atob(value), character => character.charCodeAt(0))], { type: 'image/png' });
+  } catch {
+    return null;
+  }
+}
 async function paint(screen) {
   const version = screen.version;
   if (screen.kind === 'qr' && imageId !== screen.image) {
-    const file = await (await get('/qr/' + screen.image)).blob();
+    const file = inlineQr(screen.qrPng) || await (await get('/qr/' + screen.image)).blob();
     if (version !== latest) return;
     setQr(file);
     imageId = screen.image;

@@ -47,3 +47,21 @@ export async function readQr(bytes, prepareImage = false) {
     .toBuffer();
   return { target: code.data, png };
 }
+
+// Keep the code on the same response as the cue so an extra network request
+// cannot take up the reveal window. Keep the full upload for older viewers.
+export async function inlineQr(png) {
+  const byteLimit = 12000;
+  if (png.length <= byteLimit) return png.toString('base64');
+  try {
+    const compact = await sharp(png)
+      .resize({ width: 432, height: 432, fit: 'inside', withoutEnlargement: true })
+      .png({ palette: true, colours: 16, dither: 0, compressionLevel: 9 })
+      .toBuffer();
+    if (compact.length > byteLimit) return null;
+    const [original, candidate] = await Promise.all([readQr(png), readQr(compact)]);
+    return original.target === candidate.target ? compact.toString('base64') : null;
+  } catch {
+    return null;
+  }
+}

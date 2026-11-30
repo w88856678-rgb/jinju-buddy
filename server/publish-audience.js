@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
+import { inlineQr } from './qr.js';
 import { assetMask } from '../public/display-assets.js';
 import { displayProtocol } from '../public/show-timing.js';
 
@@ -22,7 +23,7 @@ const viewers = new Map();
 let stopped = false,
   change,
   sentAt = 0,
-  sentImage,
+  qrAsset,
   failure = false;
 const replies = { Authorization: 'Bearer ' + key };
 async function request(url, options = {}, timeout = 4500) {
@@ -41,20 +42,34 @@ function displayFields(source) {
   if (buddyCue) screen.buddyCue = { startsAt: buddyCue.startsAt, playOrigin: buddyCue.playOrigin };
   return screen;
 }
+async function shareQr(screen) {
+  if (!/^[0-9a-f]{64}$/.test(screen.image)) throw Error('画面二维码标识无效');
+  if (qrAsset?.id !== screen.image) {
+    const bytes = Buffer.from(await (await request(local + '/qr/' + screen.image + '.png')).arrayBuffer());
+    qrAsset = { id: screen.image, bytes, inline: await inlineQr(bytes), uploaded: false };
+  }
+  const asset = qrAsset;
+  if (asset.inline) screen.qrPng = asset.inline;
+  if (asset.uploaded || (asset.inline && Date.now() < asset.retryAt)) return;
+  if (!asset.uploading) {
+    asset.uploading = request(remote + '/qr/' + asset.id, { method: 'PUT', headers: replies, body: asset.bytes }, 15000)
+      .then(async response => {
+        await response.json();
+        asset.uploaded = true;
+      }).catch(() => { asset.retryAt = Date.now() + 2500; }).finally(() => { asset.uploading = undefined; });
+  }
+  if (!asset.inline) {
+    await asset.uploading;
+    if (!asset.uploaded) throw Error('暂时无法同步二维码');
+  }
+}
 async function publish() {
   const started = performance.now();
   const { screen: source, serverNow } = await (await request(local + '/api/stage', {}, 1500)).json();
   const screen = displayFields(source);
   const tag = JSON.stringify(screen);
+  if (screen.kind === 'qr') await shareQr(screen);
   if (tag === change && Date.now() - sentAt < 14000) return;
-  if (screen.kind === 'qr' && screen.image !== sentImage) {
-    if (!/^[0-9a-f]{64}$/.test(screen.image)) throw Error('画面二维码标识无效');
-    const image = await (await request(local + '/qr/' + screen.image + '.png')).arrayBuffer();
-    await (
-      await request(remote + '/qr/' + screen.image, { method: 'PUT', headers: replies, body: image }, 15000)
-    ).json();
-    sentImage = screen.image;
-  }
   const clock = serverNow + (performance.now() - started);
   await (
     await request(remote + '/state', {

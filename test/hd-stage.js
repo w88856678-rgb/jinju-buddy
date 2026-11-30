@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { allMotionAssets } from '../public/display-assets.js';
 import { waveDuration } from '../public/show-timing.js';
+import { readQr } from '../server/qr.js';
 import { testApp, until } from './support.js';
 
 const published = process.env.BUDDY_PUBLISHED === '1';
@@ -99,6 +100,10 @@ try {
     return (await page.title()).slice(-4);
   }));
   const card = desk.locator('#display-assets');
+  const extraQrFetches = [];
+  if (published) for (const stage of stages) stage.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/v1/rehearsal/qr/')) extraQrFetches.push(request.url());
+  });
   await card.waitFor({ timeout: 35000 });
   const firstRow = card.locator('li').filter({ hasText: codes[0] });
   const secondRow = card.locator('li').filter({ hasText: codes[1] });
@@ -126,7 +131,9 @@ try {
       return stage.evaluate(n => window.hdProof.qr[n], index);
     }));
     assert(results.every(item => item.code && item.title === '精彩时刻总结'));
-    return results.map(item => ({ ...item, sincePublish: item.at - app.store.screen().publishedAt }));
+    const timed = results.map(item => ({ ...item, sincePublish: item.at - app.store.screen().publishedAt }));
+    console.log('QR', index, timed.map(q => ({ frame: q.frame, milliseconds: q.sincePublish })));
+    return timed;
   }
   await send('先听反馈再改流程');
   const still = stages[1].locator('.quote-pose');
@@ -165,6 +172,12 @@ try {
   await Promise.all(stages.map(stage => stage.waitForFunction(() => window.hdProof.counts['quote-pose'] >= 25)));
   const readyQr = await qr(1);
   assert(readyQr.every(q => q.frame === 54));
+  const expected = await readQr(await readFile('test/fixtures/qr-a.png'));
+  await Promise.all(stages.map(async page => {
+    const code = await page.locator('.led-code canvas').screenshot();
+    assert.equal((await readQr(code)).target, expected.target);
+  }));
+  assert.deepEqual(extraQrFetches, [], '公网已在画面状态里收到可扫描的二维码');
   await desk.getByText('2 / 2 屏回执', { exact: true }).waitFor();
   const state = await (await app.call('control')).json();
   assert.equal(state.projectors.length, 2);
