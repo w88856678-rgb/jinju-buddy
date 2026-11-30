@@ -1,4 +1,5 @@
-import { createScene } from './live/scene.js?v=native-playback-2';
+import { createScene } from './live/scene.js?v=hd-ready-1';
+import { motionAssets, newScreenId } from './live/display-assets.js?v=hd-ready-1';
 import { stageLook, fontReady } from './live/led-layout.js';
 import { setClock, serverNow, setQr } from './live/ui.js';
 import { quoteRemaining } from './live/show-timing.js';
@@ -11,11 +12,11 @@ const stage = document.getElementById('stage'),
   message = document.getElementById('message');
 document.body.dataset.look = stageLook(query.get('look'));
 const scene = createScene(stage, true);
-const viewer = crypto.randomUUID().replaceAll('-', '');
+const viewer = newScreenId();
+document.title += ' · ' + viewer.slice(0, 4).toUpperCase();
 let latest = -1,
   drawn = -1,
   imageId,
-  warm = false,
   seq = 0,
   lastReceipt = 0,
   connected = false;
@@ -38,12 +39,12 @@ function receipt(visible = !document.hidden && connected) {
     method: 'POST',
     credentials: 'omit',
     keepalive: true,
-    body: JSON.stringify({ seq: ++seq, version: drawn, visible, warm }),
+    body: JSON.stringify({ seq: ++seq, version: drawn, visible, warm: Boolean(scene.assets & motionAssets.hello),
+      assets: scene.assets }),
   }).catch(() => {});
 }
-scene.greetingReady.then(() => {
-  warm = true;
-  if (connected) receipt();
+scene.onAssets(() => {
+  if (connected && !document.hidden) receipt();
 });
 async function paint(screen) {
   const version = screen.version;

@@ -1,69 +1,54 @@
-// The full native idle performance fits in one file. Verify decoded alpha before
-// using it: some browsers advertise VP9 support but discard its transparency.
+// Some browsers decode VP9 without preserving its transparency. Verify the
+// actual frame before reporting the native idle loop ready.
 export function createStandbyLoop(frameCount, frameMs) {
   const duration = frameCount * frameMs / 1000;
-  let video, loading = false, ready = false, drawing = false, unsupported = false, retryAt = 0;
-  let align = true, lastTime = -1, lastProgress = 0;
-  function discard() {
-    ready = drawing = false;
-    align = true;
-    if (video) {
-      video.pause();
-      URL.revokeObjectURL(video.src);
-      video.removeAttribute('src');
-      video.load();
-      video = undefined;
-    }
-  }
-  async function prepare() {
-    if (loading || ready || unsupported || performance.now() < retryAt) return;
+  let video, align = true, lastTime = -1, lastProgress = 0;
+
+  async function preload() {
     const candidate = document.createElement('video');
-    if (!candidate.canPlayType('video/webm; codecs="vp9"')) { unsupported = true; return; }
-    loading = true;
+    if (!candidate.canPlayType('video/webm; codecs="vp9"')) return false;
+    const response = await fetch('/jinju-buddy/live/assets/buddy-standby-native-v1.webm', { signal: AbortSignal.timeout(90000) });
+    if (!response.ok) throw new Error('standby download');
+    const source = URL.createObjectURL(await response.blob());
+    candidate.muted = true;
+    candidate.playsInline = true;
+    candidate.loop = true;
     try {
-      const response = await fetch('/jinju-buddy/live/assets/buddy-standby-native-v1.webm');
-      if (!response.ok) throw new Error('standby download');
-      const file = await response.blob();
-      video = candidate;
-      video.muted = true;
-      video.playsInline = true;
-      video.loop = true;
       const loaded = new Promise((resolve, reject) => {
         candidate.onloadeddata = resolve;
         candidate.onerror = reject;
       });
-      candidate.src = URL.createObjectURL(file);
+      candidate.src = source;
       await loaded;
-      candidate.onloadeddata = candidate.onerror = null;
       const probe = document.createElement('canvas');
-      probe.width = probe.height = 1;
-      const ctx = probe.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(video, 0, 0, 1, 1, 0, 0, 1, 1);
-      if (ctx.getImageData(0, 0, 1, 1).data[3] > 2 ||
-          video.videoWidth !== 432 || Math.abs(video.duration - duration) > .05) {
-        unsupported = true;
-        discard();
-      } else {
-        ready = true;
-      }
+      probe.width = 2;
+      probe.height = 1;
+      const context = probe.getContext('2d', { willReadFrequently: true });
+      context.drawImage(candidate, 0, 0, 1, 1, 0, 0, 1, 1);
+      context.drawImage(candidate, 160, 180, 1, 1, 1, 0, 1, 1);
+      const pixels = context.getImageData(0, 0, 2, 1).data;
+      if (pixels[3] > 2 || pixels[7] < 250 ||
+          candidate.videoWidth !== 432 || Math.abs(candidate.duration - duration) > .05) return false;
+      video = candidate;
+      return true;
     } catch {
-      discard();
-      retryAt = performance.now() + 15000;
+      return false;
     } finally {
-      loading = false;
+      candidate.onloadeddata = candidate.onerror = null;
+      if (video !== candidate) URL.revokeObjectURL(source);
     }
   }
+
   function frame(index) {
-    if (!ready) { void prepare(); return null; }
+    if (!video || video.error) return null;
     const now = performance.now();
     if (video.currentTime !== lastTime) {
       lastTime = video.currentTime;
       lastProgress = now;
     } else if (!video.seeking && now - lastProgress > 600) {
-      align = true; // Recover a decoder that stopped advancing.
+      align = true;
     }
-    // Align on joins, cue changes, and resume. Once rolling, the movie's own
-    // 25 fps clock keeps the idle performance smooth through network clock updates.
+    // Keep the clip on its own 25 fps clock between cue changes.
     if (align && !video.seeking) {
       const target = index * frameMs / 1000;
       const delta = Math.abs(target - video.currentTime);
@@ -71,19 +56,14 @@ export function createStandbyLoop(frameCount, frameMs) {
       lastProgress = now;
       align = false;
     }
-    if (video.paused) {
-      const playing = video;
-      playing.play().catch(error => {
-        if (video === playing && error.name !== 'AbortError') { unsupported = true; discard(); }
-      });
-    }
-    drawing = !video.seeking && video.readyState >= 2;
-    return drawing ? video : null;
+    if (video.paused) video.play().catch(() => {});
+    return !video.seeking && video.readyState >= 2 ? video : null;
   }
+
   function pause() {
-    drawing = false;
     align = true;
     video?.pause();
   }
-  return { frame, pause, get drawing() { return drawing; } };
+
+  return { preload, frame, pause };
 }

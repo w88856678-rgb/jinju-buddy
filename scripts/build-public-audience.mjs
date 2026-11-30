@@ -14,6 +14,7 @@ const files = [
   'show-timing.js',
   'qr-ending.js',
   'buddy-frames.js',
+  'display-assets.js',
   'buddy-motion.js',
   'buddy-painter.js',
   'standby-loop.js',
@@ -32,13 +33,13 @@ for (const file of files) {
       '/fonts/TencentSans-W7.otf',
       'https://jinju-buddy-stage-sync.w88856678.chatgpt.site/font/TencentSans-W7.otf',
     );
-  body = body.replace(/(from '\.\/(?:buddy-painter|buddy-motion|standby-loop|qr-ending)\.js)'/g, "$1?v=native-playback-2'");
+  body = body.replace(/(from '\.\/(?:buddy-painter|buddy-motion|standby-loop|qr-ending|display-assets)\.js)'/g, "$1?v=hd-ready-1'");
   await writeFile(join(out, file), body);
 }
 for (const name of await readdir(join(src, 'assets'))) {
   if (
     name === 'buddy-standby-native-v1.webm' ||
-    /^buddy-(?:(?:play|hello)(?:-hd)?-\d+|play-hd-poster|film-2x|film-hd-\d+|summary(?:-hd-(?:\d+|hold))?)\.webp$/.test(
+    /^buddy-(?:(?:play|hello)(?:-hd)?-\d+|play-hd-poster|film-poster|film-2x|film-hd-\d+|summary(?:-hd-(?:\d+|hold))?)\.webp$/.test(
       name,
     )
   )

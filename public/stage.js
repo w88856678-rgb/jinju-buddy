@@ -1,4 +1,5 @@
 import { base, connect, needsDisplayUpdate, reloadDisplay, serverNow, timedApi } from './ui.js';
+import { newScreenId } from './display-assets.js';
 import { createScene } from './scene.js';
 import { stageLook } from './led-layout.js';
 import { quoteRemaining, waveActive } from './show-timing.js';
@@ -8,6 +9,8 @@ document.body.dataset.look = stageLook(options.get('look'));
 document.body.toggleAttribute('data-native', options.get('native') === '1');
 const stage = document.getElementById('stage');
 const scene = createScene(stage, true);
+const viewer = newScreenId();
+document.title += ' · ' + viewer.slice(0, 4).toUpperCase();
 const status = document.getElementById('stage-status');
 let latest = -1, lastScreen, retry;
 let checkTimer, checking = false;
@@ -81,9 +84,15 @@ const live = connect('stage', (m) => {
     proof = undefined;
     confirmed = false;
     status.textContent = online ? '实时连线' : '正在重连';
-    if (online) scene.greetingReady.then(() => live.send({ type: 'greeting-ready' }));
-    else checkScreen();
+    if (online) {
+      reportAssets();
+      scene.greetingReady.then(() => live.send({ type: 'greeting-ready' }));
+    } else checkScreen();
   });
+function reportAssets() {
+  live.send({ type: 'display-assets', id: viewer, assets: scene.assets });
+}
+scene.onAssets(reportAssets);
 checkScreen();
 window.addEventListener('buddy-clock', () => queueMicrotask(() => {
   if (!document.hidden && scene.missingQuote(lastScreen?.screen)) render(lastScreen);

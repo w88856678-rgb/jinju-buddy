@@ -1,4 +1,5 @@
 import { api, base, connect, decorate, imageUrl, needsDisplayUpdate, op, reloadDisplay, serverNow, timedApi } from './ui.js';
+import { assetMask, allMotionAssets, motionAssets } from './display-assets.js';
 import { quoteRemaining, waveActive, waveDuration } from './show-timing.js';
 import { LiveTranscript } from './live-transcript.js';
 import { clock, maxQuote, quoteText, roles } from './format.js';
@@ -38,7 +39,7 @@ let live,
   online = 0,
   outdatedScreens = 0, hiddenScreens = 0,
   unconfirmedQuoteVersion = null,
-  greetingReadyScreens = 0,
+  greetingReadyScreens = 0, projectors = [],
   displayed = 0,
   ackVersion = -1,
   acknowledgements = [],
@@ -226,7 +227,38 @@ window.addEventListener('buddy-clock', () => {
   updateShowLabel();
   queueMicrotask(() => { if (preview.missingQuote(screen)) setScreen(screen); });
 });
+const motionLabels = { play: '待场', hello: '打招呼', film: '出金句', summary: '递二维码' };
+let renderedAssets;
+function updateDisplayAssets() {
+  const section = el('display-assets');
+  section.hidden = !connected || !projectors.length;
+  if (section.hidden) return;
+  const value = JSON.stringify(projectors);
+  if (value === renderedAssets) return;
+  renderedAssets = value;
+  const ready = projectors.filter(p => p.assets === allMotionAssets && !p.hidden).length;
+  el('display-assets-count').textContent = ready + ' / ' + projectors.length + ' 屏就绪';
+  const rows = projectors.map(p => {
+    const row = node('li');
+    const identity = node('div', 'display-assets-id');
+    identity.append(node('strong', '', '大屏 ' + p.number), node('span', '',
+      (p.source === 'public' ? '公网' : '本地') + (p.code ? ' · ' + p.code : '')));
+    const mask = assetMask(p.assets);
+    const missing = Object.keys(motionAssets).filter(motion => !(mask & motionAssets[motion])).map(motion => motionLabels[motion]);
+    const status = p.hidden ? '窗口已隐藏' : mask === null ? '未报告高清状态' :
+      missing.length ? '加载中 · ' + (4 - missing.length) + '/4' : '高清就绪';
+    const detail = node('div', 'display-assets-state');
+    const label = node('span', 'display-assets-label', status);
+    label.toggleAttribute('data-ready', !p.hidden && mask === allMotionAssets);
+    detail.append(label);
+    if (!p.hidden && mask !== null && missing.length) detail.append(node('small', '', '待加载 ' + missing.join('、')));
+    row.append(identity, detail);
+    return row;
+  });
+  el('display-assets-list').replaceChildren(...rows);
+}
 function updatePresence() {
+  updateDisplayAssets();
   const top = !connected
     ? '控台重连中'
     : outdatedScreens ? '观众页待更新' : hiddenScreens === online && online > 0 ? '观众窗口已隐藏' : online
@@ -523,6 +555,7 @@ function readPresence(s) {
   hiddenScreens = s.hiddenScreens ?? 0;
   unconfirmedQuoteVersion = s.unconfirmedQuoteVersion ?? null;
   greetingReadyScreens = s.greetingReadyScreens ?? 0;
+  projectors = s.projectors || [];
   displayed = s.displayed;
   ackVersion = s.ackVersion;
   acknowledgements = s.acknowledgements || [];

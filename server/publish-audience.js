@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
+import { assetMask } from '../public/display-assets.js';
 import { displayProtocol } from '../public/show-timing.js';
 
 const room = process.env.BUDDY_SHARE_ROOM || 'public-demo';
@@ -68,6 +69,11 @@ async function publish() {
 function acknowledge(item) {
   if (item.ws.readyState !== WebSocket.OPEN || item.current === undefined) return;
   const proof = item.reader;
+  const assets = assetMask(proof.assets);
+  if (item.assets !== assets) {
+    item.ws.send(JSON.stringify({ type: 'display-assets', id: proof.id, assets }));
+    item.assets = assets;
+  }
   if (proof.warm && !item.warm) {
     item.ws.send(JSON.stringify({ type: 'greeting-ready' }));
     item.warm = true;
@@ -84,7 +90,7 @@ function readerStatus(readers) {
     let item = viewers.get(reader.id);
     if (!item) {
       const ws = new WebSocket(
-        local.replace('http:', 'ws:') + '/live?role=stage&display=' + displayProtocol,
+        local.replace('http:', 'ws:') + '/live?role=stage&source=public&display=' + displayProtocol,
         { handshakeTimeout: 2500 },
       );
       item = { ws, seq: -1, reader };

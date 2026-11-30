@@ -1,8 +1,8 @@
 import { serverNow } from './ui.js';
 import { fontReady, layoutQuote, overflowHint } from './led-layout.js';
-import { createQrEnding } from './qr-ending.js?v=native-playback-2';
-import { createBuddyMotion } from './buddy-motion.js?v=native-playback-2';
-import { createBuddyPainter } from './buddy-painter.js?v=native-playback-2';
+import { createQrEnding } from './qr-ending.js?v=hd-ready-1';
+import { createBuddyMotion } from './buddy-motion.js?v=hd-ready-1';
+import { createBuddyPainter } from './buddy-painter.js?v=hd-ready-1';
 import { fadeDuration, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, waveActive } from './show-timing.js';
 
 export function createScene(host, animate = false) {
@@ -19,7 +19,7 @@ export function createScene(host, animate = false) {
   const outgoing = scene.querySelector('.led-quote-outgoing');
   const quote = scene.querySelector('.led-quote');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  const painter = createBuddyPainter(scene);
+  const painter = createBuddyPainter(scene, animate);
   const ending = createQrEnding(scene.querySelector('.led-qr'), animate, reduce, painter);
   const buddy = createBuddyMotion(scene.querySelector('.led-buddy'), scene.querySelector('.led-greeting'), animate, reduce, painter);
   new ResizeObserver(([entry]) => {
@@ -89,9 +89,13 @@ export function createScene(host, animate = false) {
     const now = layout ? Math.max(serverNow(), screen.publishedAt) : serverNow();
     const hasOutgoingQuote = visible?.kind === 'quote' && now >= quoteRollAt(visible) && now < quoteDeadline(visible);
     // Roll from the quote actually on this screen. Network transit must not consume its transition.
-    const age = layout && !hasOutgoingQuote ? now - quoteRollAt(screen) : 0;
+    let age = layout && !hasOutgoingQuote ? now - quoteRollAt(screen) : 0;
+    // A live screen still rolls in a new line after slow delivery. A browser
+    // joining a quote already on screen can show the remaining time immediately.
+    if (current >= 0 && age >= quoteRollDuration) age = 0;
     const expired = layout && now >= quoteDeadline(screen);
-    const canRoll = animate && !reduce.matches && !document.hidden && age < quoteRollDuration;
+    const canRoll = animate && !reduce.matches && !document.hidden && age < quoteRollDuration &&
+      (!layout || quoteRemaining(screen, now) > quoteRollDuration);
     if (!layout || !canRoll || expired || (roll && outgoing.textContent === layout.lines.join(''))) roll?.finish();
     if (layout && !expired) {
       if (canRoll && !roll) startRoll(age, hasOutgoingQuote);
@@ -141,5 +145,11 @@ export function createScene(host, animate = false) {
     return screen?.kind === 'quote' && screen.version >= wanted && scene.dataset.kind !== 'quote' &&
       quoteRemaining(screen, serverNow()) > 0;
   }
-  return { show, missingQuote, greetingReady: buddy.greetingReady };
+  function onAssets(listener) {
+    scene.addEventListener('buddy-assets', () => listener(painter.assets));
+  }
+  const greetingReady = new Promise(resolve => onAssets(() => {
+    if (painter.ready('hello')) resolve();
+  }));
+  return { show, missingQuote, greetingReady, onAssets, get assets() { return painter.assets; } };
 }

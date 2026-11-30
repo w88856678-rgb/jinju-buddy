@@ -48,6 +48,7 @@ try {
   await Promise.all([desk.goto(app.url + '/control'),
     ...screens.map(page => page.goto(app.url + '/stage?native=1&look=dark'))]);
   await until(async () => (await (await app.call('control')).json()).displayed === 2);
+  await desk.getByText('2 / 2 屏就绪', { exact: true }).waitFor();
   const expected = await scan(input);
   assert(expected);
   await desk.locator('#qr-file').setInputFiles(input);
@@ -89,7 +90,9 @@ try {
   await delayed.goto(fixture);
   await delayed.evaluate(async screen => {
     const { createScene } = await import('/static/scene.js');
-    createScene(document.querySelector('main'), true).show(screen);
+    const scene = createScene(document.querySelector('main'), true);
+    if (!(scene.assets & 8)) await new Promise(resolve => scene.onAssets(mask => { if (mask & 8) resolve(); }));
+    scene.show(screen);
   }, published);
   const actor = delayed.locator('.led-qr-buddy');
   await delayed.waitForFunction(() => document.querySelector('.led-code canvas') && document.querySelector('.led-qr-buddy')?.dataset.frame === '0');

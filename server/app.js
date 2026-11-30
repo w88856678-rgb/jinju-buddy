@@ -16,6 +16,7 @@ import { QuoteQueue, extractQuote, extractQuoteBatch } from './quotes.js';
 import { bridgeAudio } from './asr.js';
 import { demoAllowance } from './public-demo.js';
 import { quoteText, roles } from '../public/format.js';
+import { assetMask } from '../public/display-assets.js';
 import { displayProtocol, quoteDeadline } from '../public/show-timing.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -172,7 +173,7 @@ export function createApp(options = {}) {
   const warmStages = new WeakSet();
   const stages = new Map(), receiptOwners = new Map(),
     controls = new Set();
-  let awaitingQuote = null, unconfirmedQuoteVersion = null;
+  let awaitingQuote = null, unconfirmedQuoteVersion = null, nextScreenNumber = 0;
   const qrTargets = new Map();
   function cacheTarget(id, target) {
     qrTargets.set(id, target);
@@ -189,20 +190,22 @@ export function createApp(options = {}) {
     shuttingDown = false;
   const presence = () => {
     const ackVersion = store.screen().version;
-    const acknowledged = new Map();
+    const acknowledged = new Map(), projectors = [];
     let greetingReadyScreens = 0, outdatedScreens = 0, hiddenScreens = 0;
     for (const [ws, viewer] of stages) {
       const { last } = viewer;
       if (viewer.outdated) outdatedScreens++;
       if (viewer.hidden) hiddenScreens++;
       if (warmStages.has(ws)) greetingReadyScreens++;
+      projectors.push({ number: viewer.number, code: viewer.code, source: viewer.source, assets: viewer.assets,
+        hidden: viewer.hidden });
       if (last) acknowledged.set(last.version, { ...last, count: (acknowledged.get(last.version)?.count || 0) + 1 });
     }
     return {
       ackVersion,
       online: stages.size,
       outdatedScreens, hiddenScreens, unconfirmedQuoteVersion,
-      greetingReadyScreens,
+      greetingReadyScreens, projectors,
       displayed: acknowledged.get(ackVersion)?.count || 0,
       acknowledgements: [...acknowledged.values()],
     };
@@ -586,7 +589,10 @@ export function createApp(options = {}) {
       });
       ws.on('error', () => {});
       if (role === 'stage') {
-        const viewer = { last: null, seq: 0, hidden: false, outdated: !compatibleDisplay(url.searchParams.get('display')) };
+        const source = url.searchParams.get('source') === 'public' && loopback(req.socket.remoteAddress) && !req.headers.origin
+          ? 'public' : 'local';
+        const viewer = { last: null, seq: 0, hidden: false, outdated: !compatibleDisplay(url.searchParams.get('display')),
+          number: ++nextScreenNumber, source, code: null, assets: null };
         const key = randomBytes(16).toString('hex');
         stages.set(ws, viewer);
         receiptOwners.set(key, viewer);
@@ -596,6 +602,15 @@ export function createApp(options = {}) {
           if (binary) return;
           try {
             const m = JSON.parse(raw);
+            if (m.type === 'display-assets') {
+              const assets = assetMask(m.assets);
+              const code = typeof m.id === 'string' && /^[0-9a-f]{32}$/.test(m.id) ? m.id.slice(0, 4).toUpperCase() : null;
+              if (code && (assets !== viewer.assets || code !== viewer.code)) {
+                Object.assign(viewer, { code, assets });
+                presenceEvent();
+              }
+              return;
+            }
             if (m.type === 'greeting-ready' && !warmStages.has(ws)) {
               warmStages.add(ws);
               presenceEvent();
