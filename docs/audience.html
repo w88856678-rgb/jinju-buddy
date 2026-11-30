@@ -1,17 +1,16 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#10243a">
-  <meta name="referrer" content="no-referrer">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10243a"><meta name="referrer" content="no-referrer">
   <title>金句 Buddy · 现场观众屏</title>
   <link rel="icon" href="./assets/red-flower.png">
-  <link rel="stylesheet" href="./audience.css">
-  <script type="module" src="./audience.js"></script>
+  <link rel="stylesheet" href="./live/base.css"><link rel="stylesheet" href="./live/stage.css">
+  <link rel="stylesheet" href="./audience.css?v=cloud-1">
+  <script type="module" src="./audience.js?v=cloud-1"></script>
 </head>
-<body>
-  <main id="screen" aria-label="现场观众屏"></main>
+<body class="stage-page" data-look="dark">
+  <main id="stage" class="stage-main" aria-label="现场金句 LED，按 F 或双击切换全屏" aria-keyshortcuts="f"></main>
   <section id="connection" aria-label="连接状态">
     <p id="message" role="status">正在连接现场观众屏…</p>
     <div><button id="retry" type="button">重新连接</button><a href="./#demo">观看动效演示</a></div>

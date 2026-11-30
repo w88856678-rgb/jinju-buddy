@@ -5,7 +5,9 @@ if (query.get('view') === 'stage') {
   stage.search = query.toString();
   location.replace(stage);
 } else if (query.get('view') === 'control') {
-  document.getElementById('operator').hidden = false;
+  const operator = document.getElementById('operator');
+  operator.hidden = false;
+  location.replace(operator.querySelector('a').href);
 } else {
   const video = document.querySelector('video');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');

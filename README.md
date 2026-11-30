@@ -6,10 +6,10 @@
 
 - [体验首页](https://w88856678-rgb.github.io/jinju-buddy/)
 - [外部观众屏](https://w88856678-rgb.github.io/jinju-buddy/audience.html)，打开即可看现场金句和 Buddy 动效。控台 LED 监看下可复制同一个「外部观众」链接。
-- [工作人员控台](http://localhost:4195/e/public-demo/control)，在运行后台的 Mac 上打开。
+- [工作人员控台](https://w88856678-rgb.github.io/jinju-buddy/?view=control)，在运行后台的 Mac 上打开。
 - [完整动效演示](https://w88856678-rgb.github.io/jinju-buddy/#demo)，可随时回看。
 
-开场时保持 Mac 登录、唤醒、联网。外部观众通过只读网关接收上屏内容，画面回执返回 Mac 控台。GitHub Pages 地址固定，Mac 定期检查公网连接，必要时重新注册临时隧道并更新入口。重新连接期间，观众可留在原页等待。体验场共用每天 24 小时云端收音和 10,000 次 Hy4 请求，按北京时间零点更新。
+开场时保持 Mac 登录、唤醒、联网。Mac 通过 HTTPS 将已点选的画面发至云端。观众页从云端读取当前画面，绘制后回报，Mac 控台可查看回执。两个 GitHub Pages 入口固定。体验场共用每天 24 小时云端收音和 10,000 次 Hy4 请求，按北京时间零点更新。
 
 ## 自己运行
 

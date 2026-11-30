@@ -1,5 +1,6 @@
 {
-  "origin": "https://wit-whats-big-thats.trycloudflare.com",
   "event": "public-demo",
-  "audienceOnly": true
+  "transport": "published-screen",
+  "audienceOnly": true,
+  "origin": "https://jinju-buddy-stage-sync.w88856678.chatgpt.site"
 }

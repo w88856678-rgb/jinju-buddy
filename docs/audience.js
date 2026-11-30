@@ -1,88 +1,134 @@
-// Keep the shared address in the address bar while the Mac's tunnel can move.
-const directory = './connection.json';
-const fallbackDirectory = 'https://raw.githubusercontent.com/w88856678-rgb/jinju-buddy/main/docs/connection.json';
-const status = document.getElementById('connection');
-const message = document.getElementById('message');
-const mount = document.getElementById('screen');
-const options = new URLSearchParams(location.search);
-const looks = ['dark', 'overlay-light', 'blue', 'overlay'];
-const look = looks.includes(options.get('look')) ? options.get('look') : 'dark';
-let current, failures = 0, running = false, timer;
-let fallbackAt = 0;
+import { createScene } from './live/scene.js';
+import { stageLook, fontReady } from './live/led-layout.js';
+import { setClock, serverNow, setQr } from './live/ui.js';
+import { quoteRemaining } from './live/show-timing.js';
 
-async function json(url, timeout = 5000) {
-  const target = new URL(url, location.href);
-  target.searchParams.set('t', Date.now());
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeout);
-  try {
-    const response = await fetch(target, { credentials: 'omit', signal: controller.signal });
-    if (!response.ok) throw new Error('unavailable');
-    return await response.json();
-  } finally { clearTimeout(timeoutId); }
+const query = new URLSearchParams(location.search);
+const room = query.get('room') === 'rehearsal' ? 'rehearsal' : 'public-demo';
+const remote = 'https://jinju-buddy-stage-sync.w88856678.chatgpt.site/v1/' + room;
+const stage = document.getElementById('stage'),
+  overlay = document.getElementById('connection'),
+  message = document.getElementById('message');
+document.body.dataset.look = stageLook(query.get('look'));
+const scene = createScene(stage, true);
+const viewer = crypto.randomUUID().replaceAll('-', '');
+let latest = -1,
+  drawn = -1,
+  imageId,
+  warm = false,
+  seq = 0,
+  lastReceipt = 0,
+  connected = false;
+let checking = false,
+  timer,
+  failures = 0,
+  pending;
+async function get(suffix) {
+  const res = await fetch(remote + suffix, {
+    cache: 'no-store',
+    credentials: 'omit',
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) throw new Error('服务暂时不可用');
+  return res;
 }
-function valid(entry) {
-  return entry?.audienceOnly === true && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(entry.origin) &&
-    /^[a-z0-9-]{1,64}$/.test(entry.event);
+function receipt(visible = !document.hidden && connected) {
+  lastReceipt = Date.now();
+  fetch(remote + '/view/' + viewer, {
+    method: 'POST',
+    credentials: 'omit',
+    keepalive: true,
+    body: JSON.stringify({ seq: ++seq, version: drawn, visible, warm }),
+  }).catch(() => {});
 }
-function saved() {
-  try { return JSON.parse(localStorage.getItem('jinju-audience-route')); } catch { return null; }
-}
-async function live(entry) {
-  if (!valid(entry)) return false;
-  try {
-    const health = await json(entry.origin + '/audience-health');
-    return health.service === 'jinju-audience' && health.event === entry.event && !!health.instance;
-  } catch { return false; }
-}
-function show(entry) {
-  if (current?.origin !== entry.origin || current.event !== entry.event || !mount.firstChild) {
-    const frame = document.createElement('iframe');
-    frame.title = '现场金句与 Buddy 动效';
-    frame.allowFullscreen = true;
-    frame.referrerPolicy = 'no-referrer';
-    frame.src = entry.origin + '/e/' + entry.event + '/stage?look=' + look;
-    mount.replaceChildren(frame);
+scene.greetingReady.then(() => {
+  warm = true;
+  if (connected) receipt();
+});
+async function paint(screen) {
+  const version = screen.version;
+  if (screen.kind === 'qr' && imageId !== screen.image) {
+    const file = await (await get('/qr/' + screen.image)).blob();
+    if (version !== latest) return;
+    setQr(file);
+    imageId = screen.image;
   }
-  current = entry;
-  failures = 0;
-  status.hidden = true;
-  try { localStorage.setItem('jinju-audience-route', JSON.stringify(entry)); } catch {}
+  if (screen.kind === 'quote') await fontReady;
+  if (version !== latest || !(await scene.show(screen))) return;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  if (
+    version !== latest ||
+    document.hidden ||
+    (screen.kind === 'quote' && quoteRemaining(screen, serverNow()) === 0)
+  )
+    return;
+  drawn = version;
+  receipt();
 }
-async function check() {
-  if (running) return;
-  running = true;
+function offline(label) {
+  if (connected) {
+    connected = false;
+    drawn = -1;
+    receipt(false);
+  }
+  overlay.hidden = false;
+  message.textContent = label;
+}
+async function update() {
   clearTimeout(timer);
+  if (checking || document.hidden) return;
+  checking = true;
   try {
-    // A working origin stays on screen even when GitHub is busy rebuilding Pages.
-    const known = current || saved();
-    if (await live(known)) return show(known);
-    const sources = [directory];
-    if (Date.now() >= fallbackAt) {
-      sources.push(fallbackDirectory);
-      fallbackAt = Date.now() + 15000;
+    const start = performance.now();
+    const state = await (await get('/state')).json();
+    if (!state.online) {
+      offline('现场信号暂时中断，恢复后会自动显示。');
+      return;
     }
-    const entries = await Promise.all(sources.map(url => json(url).catch(() => null)));
-    const seen = new Set();
-    // If the CDN still serves the previous build, the repository can already have the new entry.
-    for (const entry of entries) {
-      if (!valid(entry) || seen.has(entry.origin) || entry.origin === known?.origin) continue;
-      seen.add(entry.origin);
-      if (await live(entry)) return show(entry);
+    setClock(state.serverNow, performance.now() - start);
+    failures = 0;
+    connected = true;
+    overlay.hidden = true;
+    const screen = state.screen;
+    if (screen.version !== latest) {
+      latest = screen.version;
+      drawn = -1;
     }
-    if (++failures >= 2 || !current) {
-      status.hidden = false;
-      message.textContent = '正在重连现场，连上后会自动恢复。';
-      // Disconnect the obscured display so the desk never counts its paint as a visible screen.
-      mount.replaceChildren();
+    if ((drawn !== latest || scene.missingQuote(screen)) && pending !== latest) {
+      pending = latest;
+      paint(screen)
+        .catch(() => {})
+        .finally(() => {
+          if (pending === screen.version) pending = undefined;
+        });
     }
+    if (Date.now() - lastReceipt > 5000) receipt();
+  } catch {
+    if (++failures >= 2 || !connected) offline('正在重连现场，连上后会自动恢复。');
   } finally {
-    running = false;
-    if (!document.hidden) timer = setTimeout(check, failures ? 5000 : 18000);
+    checking = false;
+    if (!document.hidden) timer = setTimeout(update, connected ? 700 : 2000);
   }
 }
-document.getElementById('retry').onclick = check;
-document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(timer); else check(); });
-window.addEventListener('online', check);
-window.addEventListener('pageshow', check);
-check();
+document.getElementById('retry').onclick = update;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearTimeout(timer);
+    drawn = -1;
+    receipt(false);
+  } else update();
+});
+window.addEventListener('pagehide', () => receipt(false));
+window.addEventListener('pageshow', update);
+window.addEventListener('online', update);
+async function fullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {}
+}
+stage.ondblclick = fullscreen;
+document.addEventListener('keydown', (e) => {
+  if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') fullscreen();
+});
+update();

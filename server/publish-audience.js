@@ -1,0 +1,145 @@
+// This process makes outgoing requests. Only the display snapshot ever leaves the Mac.
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import WebSocket from 'ws';
+import { displayProtocol } from '../public/show-timing.js';
+
+const room = process.env.BUDDY_SHARE_ROOM || 'public-demo';
+const port = Number(process.env.BUDDY_SHARE_LOCAL_PORT || 4195);
+if (!['public-demo', 'rehearsal'].includes(room) || !Number.isInteger(port)) throw Error('活动配置无效');
+const local = 'http://127.0.0.1:' + port + '/e/' + room;
+const remote = 'https://jinju-buddy-stage-sync.w88856678.chatgpt.site/v1/' + room;
+const key = (
+  await readFile(
+    join(homedir(), 'Library/Application Support/JinjuBuddyPublic/private/audience-publish.key'),
+    'utf8',
+  )
+).trim();
+const viewers = new Map();
+let stopped = false,
+  change,
+  sentAt = 0,
+  sentImage,
+  failure = false;
+const replies = { Authorization: 'Bearer ' + key };
+async function request(url, options = {}, timeout = 4500) {
+  const response = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Error(String(response.status));
+  }
+  return response;
+}
+function displayFields(source) {
+  const { kind, version, publishedAt, text, image, layout, compact, quoteRunAt, buddyCue } = source;
+  const screen = { kind, version, publishedAt };
+  if (kind === 'quote') Object.assign(screen, { text, layout, compact, quoteRunAt });
+  if (kind === 'qr') screen.image = image;
+  if (buddyCue) screen.buddyCue = { startsAt: buddyCue.startsAt, playOrigin: buddyCue.playOrigin };
+  return screen;
+}
+async function publish() {
+  const started = performance.now();
+  const { screen: source, serverNow } = await (await request(local + '/api/stage', {}, 1500)).json();
+  const screen = displayFields(source);
+  const tag = JSON.stringify(screen);
+  if (tag === change && Date.now() - sentAt < 14000) return;
+  if (screen.kind === 'qr' && screen.image !== sentImage) {
+    if (!/^[0-9a-f]{64}$/.test(screen.image)) throw Error('画面二维码标识无效');
+    const image = await (await request(local + '/qr/' + screen.image + '.png')).arrayBuffer();
+    await (
+      await request(remote + '/qr/' + screen.image, { method: 'PUT', headers: replies, body: image }, 15000)
+    ).json();
+    sentImage = screen.image;
+  }
+  const clock = serverNow + (performance.now() - started);
+  await (
+    await request(remote + '/state', {
+      method: 'PUT',
+      headers: { ...replies, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screen, clock }),
+    })
+  ).json();
+  sentAt = Date.now();
+  change = tag;
+}
+function acknowledge(item) {
+  if (item.ws.readyState !== WebSocket.OPEN || item.current === undefined) return;
+  const proof = item.reader;
+  if (proof.warm && !item.warm) {
+    item.ws.send(JSON.stringify({ type: 'greeting-ready' }));
+    item.warm = true;
+  }
+  if (proof.version !== item.current || item.seq >= proof.seq) return;
+  item.ws.send(JSON.stringify({ type: 'displayed', version: proof.version, seq: proof.seq }));
+  item.seq = proof.seq;
+}
+function readerStatus(readers) {
+  const active = new Set();
+  for (const reader of readers) {
+    if (!/^[0-9a-f]{32}$/.test(reader.id)) continue;
+    active.add(reader.id);
+    let item = viewers.get(reader.id);
+    if (!item) {
+      const ws = new WebSocket(
+        local.replace('http:', 'ws:') + '/live?role=stage&display=' + displayProtocol,
+        { handshakeTimeout: 2500 },
+      );
+      item = { ws, seq: -1, reader };
+      viewers.set(reader.id, item);
+      ws.on('message', (raw) => {
+        try {
+          const m = JSON.parse(raw);
+          if (m.type === 'screen') {
+            item.current = m.screen.version;
+            acknowledge(item);
+          }
+        } catch {}
+      });
+      ws.on('close', () => {
+        if (viewers.get(reader.id) === item) viewers.delete(reader.id);
+      });
+      ws.on('error', () => ws.terminate());
+    }
+    item.reader = reader;
+    acknowledge(item);
+  }
+  for (const [id, item] of viewers)
+    if (!active.has(id)) {
+      viewers.delete(id);
+      item.ws.terminate();
+    }
+}
+async function watchViewers() {
+  let lastContact = 0;
+  while (!stopped) {
+    try {
+      const data = await (await request(remote + '/readers', { headers: replies })).json();
+      if (!stopped) readerStatus(data.readers);
+      lastContact = Date.now();
+    } catch {
+      if (Date.now() - lastContact > 18000) readerStatus([]);
+    }
+    await delay(viewers.size ? 950 : 4500);
+  }
+}
+function shutdown() {
+  stopped = true;
+  readerStatus([]);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+watchViewers();
+while (!stopped) {
+  try {
+    await publish();
+    if (failure) console.info('公网画面同步已恢复');
+    failure = false;
+  } catch (error) {
+    if (!failure) console.error('暂时无法同步公网画面，将自动重试', error.message);
+    failure = true;
+  }
+  await delay(failure ? 1400 : 250);
+}
