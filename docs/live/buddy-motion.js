@@ -1,3 +1,4 @@
+import { matteVersion } from './buddy-painter.js?v=native-matte-1';
 import { film } from './buddy-frames.js';
 import { idleFrame, quotePose, waveActive } from './show-timing.js';
 import { serverNow } from './ui.js';
@@ -36,7 +37,7 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
     const image = new Image();
     entry = { image, ready: false };
     cache.set(key, entry);
-    image.src = '/jinju-buddy/live/assets/buddy-' + key + '.webp?v=' + (cache === greetingSheets ? greeting.version : 'flower-1');
+    image.src = '/jinju-buddy/live/assets/buddy-' + key + '.webp?v=' + (cache === greetingSheets ? greeting.version : key.startsWith('play-') ? matteVersion : 'flower-1');
     entry.decoded = image.decode().then(async () => {
       if (cache === greetingSheets && typeof createImageBitmap === 'function') {
         // Keep the decoded pixels resident across a long standby. The image
@@ -95,6 +96,7 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
     const now = serverNow(), cue = screen.buddyCue;
     const waving = screen.kind === 'idle' && waveActive(cue, now);
     if (waving && drawGreeting(cue, now)) {
+      painter.pauseStandby();
       wake();
       return;
     }
@@ -103,6 +105,7 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
       if (awaitingWave) finishWave(false);
     }
     if (reducedMotion.matches || !idle || !thought) {
+      painter.pauseStandby();
       host.removeAttribute('data-ready');
       host.removeAttribute('data-performing');
       host.dataset.motion = 'still';
@@ -112,13 +115,14 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
     const index = idleFrame(cue, now);
     const page = Math.floor(index / film.perPage);
     const current = 'play-' + page, next = 'play-' + (page + 1) % playPages;
-    const entry = load(current), performanceSheet = load('film-2x');
-    load(next);
+    const entry = painter.hasStandbyLoop ? pages.get(current) : load(current);
+    const performanceSheet = load('film-2x');
+    if (!painter.hasStandbyLoop) load(next);
     for (const name of pages.keys())
       if (name !== current && name !== next && name !== 'film-2x') pages.delete(name);
     const pose = quotePose(screen, now);
     const performing = !!pose && painter.draw(thought, 'film', pose.frame, performanceSheet.ready && performanceSheet.image);
-    if (painter.draw(idle, 'play', index, entry.ready && entry.image)) {
+    if (painter.draw(idle, 'play', index, entry?.ready && entry.image)) {
       host.setAttribute('data-ready', '');
     }
     host.toggleAttribute('data-performing', performing);
@@ -127,6 +131,7 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      painter.pauseStandby();
       frame.removeAttribute('data-greeting-visible');
       if (host.dataset.motion === 'wave') host.dataset.motion = 'still';
     } else {
@@ -148,6 +153,7 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
       const waving = enabled && screen.kind === 'idle' && waveActive(screen.buddyCue, serverNow());
       if (!waving) frame.removeAttribute('data-greeting-visible');
       if (screen.kind === 'qr') {
+        painter.pauseStandby();
         cancelAnimationFrame(raf);
         raf = undefined;
         host.removeAttribute('data-performing');

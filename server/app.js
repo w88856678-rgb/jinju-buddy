@@ -31,6 +31,7 @@ const mime = {
   '.otf': 'font/otf',
   '.png': 'image/png',
   '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
 };
 const safeEqual = (a, b) =>
   timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
@@ -86,10 +87,10 @@ function staticFile(res, file, req) {
   const headers = {
     'Content-Type': mime[extname(file)] || 'application/octet-stream',
     'Content-Length': size,
-    'Cache-Control': /\.(webp|otf|mp4)$/.test(file) ? 'public, max-age=86400' : 'no-cache',
+    'Cache-Control': /\.(webp|otf|mp4|webm)$/.test(file) ? 'public, max-age=86400' : 'no-cache',
   };
   let range;
-  if (file.endsWith('.mp4')) {
+  if (/\.(mp4|webm)$/.test(file)) {
     headers['Accept-Ranges'] = 'bytes';
     const requested = req.headers.range;
     if (requested) {
@@ -329,7 +330,7 @@ export function createApp(options = {}) {
     res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
     );
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
@@ -338,8 +339,8 @@ export function createApp(options = {}) {
       res.writeHead(302, { Location: base + (path === '/stage' ? '/stage' : '/control') });
       return res.end();
     }
-    if ((get || req.method === 'HEAD') && path === '/static/assets/buddy-greeting.mp4')
-      return staticFile(res, join(publicDir, 'assets/buddy-greeting.mp4'), req);
+    if ((get || req.method === 'HEAD') && ['/static/assets/buddy-greeting.mp4', '/static/assets/buddy-standby-native-v1.webm'].includes(path))
+      return staticFile(res, join(publicDir, path.slice(8)), req);
     if (get && path === '/static/jsqr.js') return staticFile(res, browserQrDecoder);
     if (get && /^\/static\/(?:assets\/)?[a-z0-9-]+\.(js|css|webp|png)$/.test(path))
       return staticFile(res, join(publicDir, path.slice(8)));

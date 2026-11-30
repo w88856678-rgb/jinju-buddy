@@ -1,4 +1,7 @@
 import { film } from './buddy-frames.js';
+import { createStandbyLoop } from './standby-loop.js?v=native-matte-1';
+
+export const matteVersion = 'native-matte-1';
 
 // Rectangles are in the original 2x stage coordinates. The detail tiles have
 // twice these dimensions and keep exactly the same pose registration.
@@ -13,7 +16,8 @@ const detailColumns = 6, detailPage = 24;
 
 export function createBuddyPainter(scene) {
   const tiles = new Map(), painted = new WeakMap();
-  let density = 2, cssWidth = 0, touches = 0;
+  const standby = createStandbyLoop(film.playFrames, film.frameMs);
+  let density = 2, highResolution = false, cssWidth = 0, touches = 0;
   const changed = () => scene.dispatchEvent(new Event('buddy-resolution'));
 
   function load(group, page, pin = false) {
@@ -27,13 +31,14 @@ export function createBuddyPainter(scene) {
     entry = { image, used: ++touches, pin: pin || entry?.pin };
     tiles.set(key, entry);
     // Keep only the first cue pages and a short moving window decoded.
-    if (tiles.size > 7) {
+    if (tiles.size > 9) {
       let oldest;
       for (const item of tiles) if (!item[1].pin && (!oldest || item[1].used < oldest[1].used)) oldest = item;
       if (oldest) tiles.delete(oldest[0]);
     }
     image.decoding = 'async';
-    image.src = '/jinju-buddy/live/assets/buddy-' + key + '.webp' + (group === 'hello' ? '?v=' + film.greeting.version : '');
+    const version = group === 'hello' ? film.greeting.version : group === 'film' ? '' : matteVersion;
+    image.src = '/jinju-buddy/live/assets/buddy-' + key + '.webp' + (version ? '?v=' + version : '');
     image.decode().then(() => {
       entry.ready = true;
       if (tiles.get(key) === entry) changed();
@@ -41,20 +46,23 @@ export function createBuddyPainter(scene) {
     return null;
   }
   function warm(group, index) {
-    if (density > 2) load(group, Math.floor(index / detailPage));
+    if (highResolution) load(group, Math.floor(index / detailPage));
   }
   function resize(width) {
     cssWidth = width;
-    const next = Math.min(8, Math.max(2, width * (window.devicePixelRatio || 1) / 512));
-    if (next === density) return;
-    const enteringHD = density === 2 && next > 2;
+    const physical = width * (window.devicePixelRatio || 1);
+    const next = Math.min(8, Math.max(2, physical / 512));
+    const hd = physical > 768;
+    if (next === density && hd === highResolution) return;
+    const enteringHD = hd && !highResolution;
     density = next;
+    highResolution = hd;
     if (enteringHD) {
       load('hello', 0, true);
       load('film', 1, true);
       load('summary', 0, true);
     }
-    if (density === 2) tiles.clear();
+    if (!hd) { standby.pause(); tiles.clear(); }
     changed();
   }
   window.addEventListener('resize', () => resize(cssWidth));
@@ -62,12 +70,18 @@ export function createBuddyPainter(scene) {
   function draw(context, group, index, fallback) {
     const spec = poses[group];
     const page = Math.floor(index / detailPage);
-    const hd = density > 2 && load(group, page);
-    if (density > 2 && index % detailPage >= detailPage / 2 && (page + 1) * detailPage < spec.count)
-      load(group, page + 1);
-    const image = hd || fallback;
-    if (!image) return false;
+    const clip = highResolution && group === 'play' && standby.frame(index);
+    const hd = !clip && highResolution && load(group, page);
     const last = painted.get(context);
+    if (highResolution && !clip) {
+      const direction = group === 'film' && last && index < last.index ? -1 : 1;
+      const total = Math.ceil(spec.count / detailPage);
+      let next = page + direction;
+      if (group === 'play') next %= total;
+      if (next >= 0 && next < total) load(group, next);
+    }
+    const image = clip || hd || fallback;
+    if (!image) return false;
     if (last?.image === image && last.index === index && last.density === density) return true;
     const canvas = context.canvas;
     const baseWidth = spec.surface || spec.width, baseHeight = spec.surface || spec.height;
@@ -77,11 +91,16 @@ export function createBuddyPainter(scene) {
     context.setTransform(width / baseWidth, 0, 0, height / baseHeight, 0, 0);
     context.imageSmoothingQuality = 'high';
     context.clearRect(0, 0, baseWidth, baseHeight);
-    const slot = index % (hd ? detailPage : spec.page), columns = hd ? detailColumns : spec.columns;
-    const sw = spec.width * (hd ? 2 : 1), sh = spec.height * (hd ? 2 : 1);
-    context.drawImage(image, slot % columns * sw, Math.floor(slot / columns) * sh, sw, sh,
-      spec.left || 0, spec.top || 0, spec.width, spec.height);
-    if (canvas.dataset.sourceScale !== (hd ? '4' : '2')) canvas.dataset.sourceScale = hd ? '4' : '2';
+    if (clip) {
+      context.drawImage(clip, 0, 0, spec.width, spec.height);
+    } else {
+      const slot = index % (hd ? detailPage : spec.page), columns = hd ? detailColumns : spec.columns;
+      const sw = spec.width * (hd ? 2 : 1), sh = spec.height * (hd ? 2 : 1);
+      context.drawImage(image, slot % columns * sw, Math.floor(slot / columns) * sh, sw, sh,
+        spec.left || 0, spec.top || 0, spec.width, spec.height);
+    }
+    const scale = clip || hd ? '4' : '2';
+    if (canvas.dataset.sourceScale !== scale) canvas.dataset.sourceScale = scale;
     painted.set(context, { image, index, density });
     return true;
   }
@@ -90,5 +109,6 @@ export function createBuddyPainter(scene) {
     context.clearRect(0, 0, context.canvas.width, context.canvas.height);
     painted.delete(context);
   }
-  return { draw, clear, resize, warm };
+  return { draw, clear, resize, warm, pauseStandby: standby.pause,
+    get hasStandbyLoop() { return highResolution && standby.drawing; } };
 }

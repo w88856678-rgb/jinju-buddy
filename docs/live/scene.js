@@ -1,8 +1,8 @@
 import { serverNow } from './ui.js';
 import { fontReady, layoutQuote, overflowHint } from './led-layout.js';
-import { createQrEnding } from './qr-ending.js';
-import { createBuddyMotion } from './buddy-motion.js';
-import { createBuddyPainter } from './buddy-painter.js';
+import { createQrEnding } from './qr-ending.js?v=native-matte-1';
+import { createBuddyMotion } from './buddy-motion.js?v=native-matte-1';
+import { createBuddyPainter } from './buddy-painter.js?v=native-matte-1';
 import { fadeDuration, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, waveActive } from './show-timing.js';
 
 export function createScene(host, animate = false) {

@@ -196,7 +196,7 @@ summary {
   width: 108px;
   height: 108px;
   overflow: hidden;
-  background: url('/static/assets/buddy-play-hd-poster.webp') center / contain no-repeat;
+  background: url('/static/assets/buddy-play-hd-poster.webp?v=native-matte-1') center / contain no-repeat;
 }
 .led-buddy[data-ready] { background-image: none; }
 .led-buddy canvas {
@@ -253,7 +253,7 @@ summary {
   top: 16px;
   width: 112px;
   height: 100px;
-  background: url('/static/assets/buddy-summary-hd-hold.webp') center / contain no-repeat;
+  background: url('/static/assets/buddy-summary-hd-hold.webp?v=native-matte-1') center / contain no-repeat;
 }
 .led-qr-buddy[data-frame] { background-image: none; }
 .led-qr-title {

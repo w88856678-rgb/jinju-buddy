@@ -1,4 +1,5 @@
 import { imageUrl, serverNow } from './ui.js';
+import { matteVersion } from './buddy-painter.js';
 import { ledQr } from './led-qr.js';
 
 // In the approved 25 fps film Buddy starts the downstroke at 2 s
@@ -59,7 +60,7 @@ export function createQrEnding(host, animate, reduce, painter) {
     loading = true;
     try {
       const image = new Image();
-      image.src = '/static/assets/buddy-summary.webp';
+      image.src = '/static/assets/buddy-summary.webp?v=' + matteVersion;
       await image.decode();
       sheet = image;
       refresh();

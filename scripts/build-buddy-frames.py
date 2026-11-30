@@ -4,7 +4,7 @@ Usage: python3 scripts/build-buddy-frames.py greeting.mp4 play.mp4 [--quote-sour
        python3 scripts/build-buddy-frames.py --summary-only summary.mp4
 For the quote action, DIR contains the original, unbadged buddy-film WebPs
 (public/assets at release 9be10fa).
-Requires ffmpeg and Pillow. Coordinates below are measured in native 512 x 128 LED pixels.
+Requires FFmpeg, Pillow, NumPy and OpenCV. Coordinates below are measured in native 512 x 128 LED pixels.
 """
 import argparse
 import json
@@ -13,6 +13,8 @@ import tempfile
 from functools import lru_cache
 from pathlib import Path
 
+import cv2
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1] / "public"
@@ -115,66 +117,108 @@ def wear_flower(frame, motion, index, crop_left=None):
     frame.paste(rgb, (x, y))
     return frame
 
-def frames(path, first, count, offset):
-    filters = f"trim=start_frame={first}:end_frame={first+count},scale=1024:256:flags=area,crop={CELL}:{CELL}:{offset*2}:8"
-    cmd = ["ffmpeg", "-v", "error", "-i", path, "-vf", filters, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as process:
-        for _ in range(count):
-            data = process.stdout.read(CELL * CELL * 3)
-            if len(data) != CELL * CELL * 3:
-                raise ValueError(f"Unexpected end of {path}")
-            yield Image.frombytes("RGB", (CELL, CELL), data)
-        if process.wait():
-            raise RuntimeError(f"Could not decode {path}")
+def native_frames(path, count, width, height, left, top):
+    command = ["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"crop={width}:{height}:{left}:{top}",
+               "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as video:
+        for index in range(count):
+            data = video.stdout.read(width * height * 3)
+            if len(data) != width * height * 3:
+                raise ValueError(f"Missing frame {index} in {path}")
+            yield Image.frombytes("RGB", (width, height), data)
+        if video.stdout.read(1) or video.wait():
+            raise ValueError(f"Unexpected length or decode error in {path}")
 
-def cutout(im, plate_gaps=False):
+
+def cutout(im):
+    # Identify the black filming plate at camera resolution. When the flower
+    # touches the visor, background pixels can become a closed island for one frame.
+    rgb = np.asarray(im)
+    value = rgb.max(axis=2)
+    kernel = np.ones((3, 3), np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((value <= 32).astype(np.uint8), connectivity=8)
+    black = value <= 5
+    core = cv2.erode(black.astype(np.uint8), kernel).astype(bool)
+    black_count = np.bincount(labels[black], minlength=count)
+    has_core = np.bincount(labels[core], minlength=count) > 0
+    area = stats[:, cv2.CC_STAT_AREA]
+    plate = (area >= 18) & has_core & (black_count >= area * .33)
+    border = np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
+    plate[border] = True
+    plate[0] = False  # Non-dark pixels use label zero, even at a crop boundary.
+    solid = (~plate[labels]).astype(np.uint8)
+    inside = cv2.erode(solid, kernel).astype(bool)
+    rim = cv2.dilate(solid, kernel).astype(bool)
+    # Only estimate partial coverage in the one-pixel rim. A genuinely dark
+    # visor or shaded petal inside the silhouette retains its original opacity.
+    neighbor = np.maximum(cv2.dilate(value, np.ones((5, 5), np.uint8)), 40)
+    cover = np.minimum(1, value.astype(np.float32) / neighbor)
+    cover[inside] = 1
+    cover[~rim | ((solid == 0) & black)] = 0
+    alpha = np.rint(cover * 255).astype(np.uint8)
+    # Recover straight RGB from the black plate, then restore a little native
+    # luma detail inside the subject. Limit the adjustment to avoid edge halos.
+    straight = rgb.astype(np.float32) / np.maximum(cover[:, :, None], 1 / 255)
+    luma = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    detail = luma - cv2.GaussianBlur(luma, (0, 0), .95)
+    detail = np.clip(detail * .62, -8, 8)
+    detail[(np.abs(detail) < 1) | ~inside] = 0
+    straight = np.rint(straight + detail[:, :, None]).clip(0, 255).astype(np.uint8)
+    straight[alpha == 0] = 0
+    return Image.fromarray(np.dstack((straight, alpha)))
+
+
+def standby_poses(path):
+    for index, frame in enumerate(native_frames(path, 453, 432, 432, 0, 16)):
+        yield wear_flower(cutout(frame), "play", index)
+
+
+def summary_poses(path):
+    for frame in native_frames(path, 125, 448, 400, 16, 64):
+        yield cutout(frame)
+
+
+def pack_standby(poses):
+    for index, native in enumerate(poses):
+        frame = native.resize((CELL, CELL), Image.Resampling.LANCZOS)
+        slot = index % PAGE
+        if slot == 0:
+            rows = (min(PAGE, 453 - index) + COLUMNS - 1) // COLUMNS
+            sheet = Image.new("RGBA", (COLUMNS * CELL, rows * CELL))
+        sheet.paste(frame, (slot % COLUMNS * CELL, slot // COLUMNS * CELL))
+        if index == 0:
+            frame.save(ROOT / "assets/buddy-play-poster.webp", quality=95)
+        if slot == PAGE - 1 or index == 452:
+            sheet.save(ROOT / f"assets/buddy-play-{index//PAGE}.webp", quality=91, method=4)
+
+
+def greeting_cutout(im):
     r, g, b = im.split()
     bright = ImageChops.lighter(ImageChops.lighter(r, g), b)
-    threshold = 38 if plate_gaps else 18
-    edges = bright.point(lambda p: 255 if p > threshold else 0)
-    # Only remove black connected to the outer background. The dark visor is part of Buddy.
+    edges = bright.point(lambda p: 255 if p > 38 else 0)
     ImageDraw.floodfill(edges, (0, 0), 128)
-    if plate_gaps:
-        # The black plate also shows through closed gaps between flower, arms and
-        # body. Keep shaded visor pixels; only remove islands with a solid black core.
-        core = bright.point(lambda v: 255 if v < 6 else 0).filter(ImageFilter.MinFilter(3))
-        while True:
-            seeds = ImageChops.darker(core, edges.point(lambda v: 255 if v == 0 else 0))
-            box = seeds.getbbox()
-            if not box:
-                break
-            x = next(i for i in range(box[0], box[2]) if seeds.getpixel((i, box[1])))
-            ImageDraw.floodfill(edges, (x, box[1]), 64)
-            component = edges.point(lambda v: 255 if v == 64 else 0)
-            hist = bright.histogram(component)
-            is_plate = sum(hist) >= 24 and sum(hist[:6]) >= sum(hist) * .4
-            edges.paste(128 if is_plate else 255, mask=component)
-        hard = edges.point(lambda v: 0 if v == 128 else 255)
-        # Limit decontamination to the silhouette, including motion-blurred edges.
-        core_alpha = hard.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(.55))
-        rim = hard.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(.65))
-        coverage = bright.point(lambda v: min(255, round(v * 255 / 100)))
-        alpha = ImageChops.lighter(core_alpha, ImageChops.multiply(rim, coverage))
-    else:
-        alpha = edges.point(lambda v: 0 if v == 128 else 255).filter(ImageFilter.GaussianBlur(.85))
+    # The black plate also shows through closed gaps between flower, arms and
+    # body. Keep shaded visor pixels; only remove islands with a solid black core.
+    core = bright.point(lambda v: 255 if v < 6 else 0).filter(ImageFilter.MinFilter(3))
+    while True:
+        seeds = ImageChops.darker(core, edges.point(lambda v: 255 if v == 0 else 0))
+        box = seeds.getbbox()
+        if not box:
+            break
+        x = next(i for i in range(box[0], box[2]) if seeds.getpixel((i, box[1])))
+        ImageDraw.floodfill(edges, (x, box[1]), 64)
+        component = edges.point(lambda v: 255 if v == 64 else 0)
+        hist = bright.histogram(component)
+        is_plate = sum(hist) >= 24 and sum(hist[:6]) >= sum(hist) * .4
+        edges.paste(128 if is_plate else 255, mask=component)
+    hard = edges.point(lambda v: 0 if v == 128 else 255)
+    # Limit decontamination to the silhouette, including motion-blurred edges.
+    core_alpha = hard.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(.55))
+    rim = hard.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(.65))
+    coverage = bright.point(lambda v: min(255, round(v * 255 / 100)))
+    alpha = ImageChops.lighter(core_alpha, ImageChops.multiply(rim, coverage))
     return Image.merge("RGBa", (r, g, b, alpha)).convert("RGBA")
 
-def pack(name, film):
-    sheet = None
-    for i, raw in enumerate(film):
-        if i % PAGE == 0:
-            sheet = Image.new("RGBA", (COLUMNS * CELL, (PAGE // COLUMNS) * CELL))
-        frame = wear_flower(cutout(raw), name, i)
-        slot = i % PAGE
-        sheet.paste(frame, (slot % COLUMNS * CELL, slot // COLUMNS * CELL))
-        if name == "play" and i == 0:
-            frame.save(ROOT / "assets/buddy-play-poster.webp", quality=92)
-        yield raw, frame
-        if slot == PAGE - 1:
-            sheet.save(ROOT / f"assets/buddy-{name}-{i//PAGE}.webp", quality=86, method=4)
-    if slot != PAGE - 1:
-        sheet = sheet.crop((0, 0, COLUMNS * CELL, (slot // COLUMNS + 1) * CELL))
-        sheet.save(ROOT / f"assets/buddy-{name}-{i//PAGE}.webp", quality=86, method=4)
 
 def pack_greeting(path, count):
     # The LED master is sampled at 2x, like the idle actor. Preserve the measured
@@ -197,7 +241,7 @@ def pack_greeting(path, count):
             if bounds[2] > left + cell - 3 or bounds[1] < top + 2 or bounds[3] > top + cell - 2:
                 raise ValueError(f"Greeting pose outside its cell at frame {index}")
             positions.append(left)
-            tile = cutout(im.crop((left, top, left + cell, top + cell)), plate_gaps=True)
+            tile = greeting_cutout(im.crop((left, top, left + cell, top + cell)))
             tile = wear_flower(tile, "hello", index, left)
             slot = index % per_page
             if slot == 0:
@@ -222,19 +266,11 @@ def pack_summary(source):
     width, height = 224, 200
     count = int(info["nb_frames"])
     sheet = Image.new("RGBA", (COLUMNS * width, ((count + COLUMNS - 1) // COLUMNS) * height))
-    cmd = ["ffmpeg", "-v", "error", "-i", source, "-vf", "scale=1024:256:flags=area,crop=224:200:8:32",
-           "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as process:
-        for index in range(count):
-            data = process.stdout.read(width * height * 3)
-            if len(data) != width * height * 3:
-                raise ValueError(f"Missing summary frame {index}")
-            frame = cutout(Image.frombytes("RGB", (width, height), data))
-            sheet.paste(frame, (index % COLUMNS * width, index // COLUMNS * height))
-        if process.wait():
-            raise RuntimeError("Could not decode summary master")
-    sheet.save(ROOT / "assets/buddy-summary.webp", quality=92, method=4)
-    frame.save(ROOT / "assets/buddy-summary-hold.webp", quality=92, method=4)
+    for index, native in enumerate(summary_poses(source)):
+        frame = native.resize((width, height), Image.Resampling.LANCZOS)
+        sheet.paste(frame, (index % COLUMNS * width, index // COLUMNS * height))
+    sheet.save(ROOT / "assets/buddy-summary.webp", quality=93, method=4)
+    frame.save(ROOT / "assets/buddy-summary-hold.webp", quality=94, method=4)
 
 
 def pack_quote(source):
@@ -265,9 +301,9 @@ def build(wave, play):
     original = ROOT / "assets/buddy-greeting.mp4"
     write_greeting_movie(wave, original, int(info["nb_frames"]), (info["width"], info["height"]))
     greeting = pack_greeting(wave, int(info["nb_frames"]))
-    count = sum(1 for _ in pack("play", frames(play, 0, 453, 0)))
+    pack_standby(standby_poses(play))
     metadata = dict(frameMs=1000//FPS, cell=CELL, columns=COLUMNS, perPage=PAGE,
-                    playFrames=count, waveFrames=len(greeting["x"]), greeting=greeting)
+                    playFrames=453, waveFrames=len(greeting["x"]), greeting=greeting)
     (ROOT / "buddy-frames.js").write_text(
         "// Generated by scripts/build-buddy-frames.py from the two approved films.\n"
         + "export const film = " + json.dumps(metadata, separators=(", ", ": ")) + ";\n"

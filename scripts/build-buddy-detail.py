@@ -7,6 +7,7 @@ import argparse
 import importlib.util
 import json
 import subprocess
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -67,23 +68,41 @@ def original_cutout(rgb_image, silhouette):
     return Image.fromarray(np.dstack((straight, alpha)))
 
 
-def registered(source, name, positions):
-    greeting = name == "hello"
-    size, count, old_cols, old_page = (192, len(positions), 8, 40) if greeting else (216, 453, 10, 80)
-    frames = decoded(source, count, (2048, 512) if greeting else (432, 432), None if greeting else "crop=432:432:0:16")
-    for index, rgb in enumerate(frames):
-        if greeting:
-            rgb = art.match_handheld_flower(rgb, index)
-            left = positions[index] * 2
-            rgb = rgb.crop((left, 64, left + 384, 448))
-        old = sheet(f"buddy-{name}-{index // old_page}.webp")
-        matte = tile(old, index % old_page, old_cols, size, size).getchannel("A")
-        yield art.wear_flower(original_cutout(rgb, matte), name, index, positions[index] if greeting else None)
+def greeting_poses(source, positions):
+    for index, rgb in enumerate(decoded(source, len(positions), (2048, 512))):
+        rgb = art.match_handheld_flower(rgb, index)
+        left = positions[index] * 2
+        rgb = rgb.crop((left, 64, left + 384, 448))
+        old = sheet(f"buddy-hello-{index // 40}.webp")
+        matte = tile(old, index % 40, 8, 192, 192).getchannel("A")
+        yield art.wear_flower(original_cutout(rgb, matte), "hello", index, positions[index])
+
+
+def encode_standby_loop(frames):
+    # A cached native loop removes per-page downloads during the long standby.
+    # The alpha plane must be encoded too, for every stage background.
+    with tempfile.TemporaryDirectory(dir=assets) as tmp:
+        output = Path(tmp) / "buddy-standby-native-v1.webm"
+        command = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "rgba",
+                   "-video_size", "432x432", "-framerate", "25", "-i", "-", "-an",
+                   "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", "14", "-b:v", "0",
+                   "-g", "25", "-row-mt", "1", "-threads", "4", "-cpu-used", "4",
+                   "-auto-alt-ref", "0", "-metadata:s:v", "alpha_mode=1", str(output)]
+        with subprocess.Popen(command, stdin=subprocess.PIPE) as writer:
+            for frame in frames:
+                writer.stdin.write(frame.tobytes())
+                yield frame
+            writer.stdin.close()
+            if writer.wait():
+                raise RuntimeError("Could not encode native standby loop")
+        output.replace(assets / output.name)
 
 
 def pack(name, frames):
     # The 4x quote sheet has already been encoded. Split it without a second lossy pass.
     encoding = {"lossless": True, "method": 4} if name == "film" else {"quality": 94, "method": 4}
+    if name in ("play", "summary"):
+        encoding = {"quality": 96, "method": 4}
     for index, pose in enumerate(frames):
         slot = index % per_page
         width, height = pose.size
@@ -94,11 +113,11 @@ def pack(name, frames):
         if slot == per_page - 1:
             atlas.save(path, **encoding)
         if name == "play" and index == 0:
-            pose.save(assets / "buddy-play-hd-poster.webp", quality=94)
+            pose.save(assets / "buddy-play-hd-poster.webp", quality=96)
     if slot != per_page - 1:
         atlas.crop((0, 0, atlas.width, (slot // columns + 1) * height)).save(path, **encoding)
     if name == "summary":
-        pose.save(assets / "buddy-summary-hd-hold.webp", quality=94)
+        pose.save(assets / "buddy-summary-hd-hold.webp", quality=96)
 
 
 if __name__ == "__main__":
@@ -109,6 +128,6 @@ if __name__ == "__main__":
     meta = json.loads((art.ROOT / "buddy-frames.js").read_text().split("export const film = ")[1].strip().removesuffix(";"))
     cv2.setNumThreads(1)
     pack("film", (tile(sheet("buddy-film-4x.webp"), i, 10, 408, 368) for i in range(100)))
-    pack("hello", registered(args.greeting, "hello", meta["greeting"]["x"]))
-    pack("play", registered(args.standby, "play", None))
-    pack("summary", (art.cutout(im) for im in decoded(args.summary, 125, (448, 400), "crop=448:400:16:64")))
+    pack("hello", greeting_poses(args.greeting, meta["greeting"]["x"]))
+    pack("play", encode_standby_loop(art.standby_poses(args.standby)))
+    pack("summary", art.summary_poses(args.summary))
