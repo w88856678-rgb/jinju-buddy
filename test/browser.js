@@ -62,7 +62,7 @@ try {
   const stageAddress = new URL(shared);
   let stageSocket;
   app.server.on('upgrade', (req, socket) => {
-    if (req.url.endsWith('role=stage')) stageSocket = socket;
+    if (new URL(req.url, app.url).searchParams.get('role') === 'stage') stageSocket = socket;
   });
   // Deliver one replacement after the full 180 ms roll would already have elapsed in transit.
   await stage.routeWebSocket(url => url.searchParams.get('role') === 'stage', route => {

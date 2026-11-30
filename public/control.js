@@ -1,4 +1,4 @@
-import { api, base, connect, decorate, imageUrl, op, serverNow, timedApi } from './ui.js';
+import { api, base, connect, decorate, imageUrl, needsDisplayUpdate, op, reloadDisplay, serverNow, timedApi } from './ui.js';
 import { quoteRemaining, waveActive, waveDuration } from './show-timing.js';
 import { LiveTranscript } from './live-transcript.js';
 import { clock, maxQuote, quoteText, roles } from './format.js';
@@ -36,6 +36,8 @@ let live,
   connected = false,
   screen = { version: -1, kind: 'idle' },
   online = 0,
+  outdatedScreens = 0, hiddenScreens = 0,
+  unconfirmedQuoteVersion = null,
   greetingReadyScreens = 0,
   displayed = 0,
   ackVersion = -1,
@@ -183,6 +185,17 @@ document.addEventListener('visibilitychange', () => {
     updateShowLabel();
   }
 });
+function projectorHint(awaitingPaint) {
+  if (!connected) return '';
+  if (outdatedScreens) return outdatedScreens + ' 块观众屏仍在用旧版。请在投影电脑上刷新观众页。';
+  if (hiddenScreens) return hiddenScreens + ' 块观众屏的窗口已隐藏。请切回观众页或还原窗口。';
+  const missed = screen.kind === 'idle' && unconfirmedQuoteVersion !== null;
+  if (!online) return missed
+    ? '当前 0 块大屏在线。上句到点时未收到金句回执，连接后可从上屏记录重新展示。'
+    : '当前 0 块大屏在线。请在实际输出画面的电脑上打开观众屏。连上后可在上屏记录里重新展示。';
+  if (missed) return '上句到点时未收到金句回执。请核对投影，需要时可从上屏记录重新展示。';
+  return awaitingPaint ? '正在核对大屏画面。请让观众窗口保持可见，系统会自动补取本次回执。' : '';
+}
 function updateShowLabel() {
   clearTimeout(showLabelTimer);
   const now = serverNow(), cue = screen.buddyCue;
@@ -191,13 +204,10 @@ function updateShowLabel() {
   const seconds = Math.ceil(remaining / 1000);
   const notice = el('no-projector');
   const awaitingPaint = screen.kind === 'quote' && seconds > 0 && seconds <= 8 &&
-    (ackVersion !== screen.version || !displayed);
-  notice.hidden = !connected || (online > 0 && !awaitingPaint);
-  if (!notice.hidden) {
-    const message = online ? '大屏已连线，画面仍待确认。请让观众窗口保持可见，检查它是否已最小化或切到其他标签页。' :
-      '当前 0 块大屏在线。请在实际输出画面的电脑上打开观众屏。连上后可在上屏记录里重新展示。';
-    if (notice.textContent !== message) notice.textContent = message;
-  }
+    (ackVersion !== screen.version || displayed < online);
+  const hint = projectorHint(awaitingPaint);
+  notice.hidden = !hint;
+  if (notice.textContent !== hint) notice.textContent = hint;
   const preparing = preparedGreeting !== undefined || publishing === 'greet';
   const waveLabel = now < cue?.startsAt ? '准备打招呼' :
     online && (ackVersion !== screen.version || !displayed) ? '等待大屏显示' : '招呼中';
@@ -219,13 +229,13 @@ window.addEventListener('buddy-clock', () => {
 function updatePresence() {
   const top = !connected
     ? '控台重连中'
-    : online
+    : outdatedScreens ? '观众页待更新' : hiddenScreens === online && online > 0 ? '观众窗口已隐藏' : online
       ? online === 1
         ? '大屏已连接'
         : online + ' 块大屏已连接'
       : '等待大屏实时连线';
   el('connection').textContent = top;
-  el('connection-dot').classList.toggle('online', connected && online > 0);
+  el('connection-dot').classList.toggle('online', connected && online > hiddenScreens && !outdatedScreens);
   const shown = ackVersion === screen.version ? displayed : 0;
   if (connected && shown > confirmedScreens) rememberScreenCount(shown);
   const fewer = connected && online < confirmedScreens;
@@ -498,6 +508,19 @@ el('stage-look').onchange = () => {
   saveDraft(lookKey, el('stage-look').value);
   updateLook();
 };
+let presenceGeneration = 0, lastPresenceAt = -Infinity, checkingDisplay = false;
+function readPresence(s) {
+  presenceGeneration++;
+  lastPresenceAt = performance.now();
+  online = s.online;
+  outdatedScreens = s.outdatedScreens ?? 0;
+  hiddenScreens = s.hiddenScreens ?? 0;
+  unconfirmedQuoteVersion = s.unconfirmedQuoteVersion ?? null;
+  greetingReadyScreens = s.greetingReadyScreens ?? 0;
+  displayed = s.displayed;
+  ackVersion = s.ackVersion;
+  acknowledgements = s.acknowledgements || [];
+}
 function snapshot(s) {
   applyLiveClear(s.liveTranscriptBoundary);
   el('demo-notice').hidden = !s.publicDemo;
@@ -508,11 +531,7 @@ function snapshot(s) {
   audio = s.audio;
   asrReady = s.asrReady;
   modelReady = s.modelReady;
-  online = s.online;
-  greetingReadyScreens = s.greetingReadyScreens ?? 0;
-  displayed = s.displayed;
-  ackVersion = s.ackVersion;
-  acknowledgements = s.acknowledgements || [];
+  readPresence(s);
   shareHost = s.lan;
   updateLook();
   setScreen(s.screen, s.history, s.qrRevision);
@@ -541,11 +560,8 @@ function event(m) {
     if (audio.message) toast(audio.message, true);
   }
   if (m.type === 'screen' || m.type === 'presence') {
-    online = m.online;
-    greetingReadyScreens = m.greetingReadyScreens ?? 0;
-    displayed = m.displayed;
-    ackVersion = m.ackVersion;
-    acknowledgements = m.acknowledgements || [];
+    if (m.ackVersion < screen.version) return;
+    readPresence(m);
     if (m.type === 'screen') {
       setScreen(m.screen, m.history, m.qrRevision);
       setQrState(m);
@@ -553,6 +569,43 @@ function event(m) {
     updatePresence();
   }
 }
+async function checkDisplay() {
+  if (document.hidden || el('workspace').hidden || checkingDisplay) return;
+  const generation = presenceGeneration;
+  checkingDisplay = true;
+  try {
+    const state = await timedApi('display-status', 3500);
+    if (state.screen.version < screen.version || (state.screen.version === screen.version && generation !== presenceGeneration)) return;
+    readPresence(state);
+    if (state.screen.version > screen.version) {
+      setScreen(state.screen, state.history, state.qrRevision);
+      setQrState(state);
+    } else updatePresence();
+  } catch {
+    // The next snapshot or socket event can still confirm the display.
+  } finally { checkingDisplay = false; }
+}
+function checkControlUpdate() {
+  if (!needsDisplayUpdate()) return;
+  el('display-update').hidden = false;
+  if (document.hidden || el('workspace').hidden || screen.kind !== 'idle' || waveActive(screen.buddyCue, serverNow())) return;
+  if (checkingMic || mic.phase !== 'idle' || audio.state !== 'idle' || publishing || pendingSend || pendingPaste ||
+      preparedGreeting !== undefined || selectedFile || pendingQr || el('quote').value || el('source').value ||
+      document.querySelector('dialog[open], .edit-candidate:not([hidden]), textarea:focus, input:focus, select:focus')) return;
+  reloadDisplay();
+}
+window.addEventListener('buddy-update', () => { el('display-update').hidden = false; });
+window.addEventListener('online', checkDisplay);
+window.addEventListener('pageshow', checkDisplay);
+window.addEventListener('focus', checkDisplay);
+document.addEventListener('visibilitychange', checkDisplay);
+document.addEventListener('resume', checkDisplay);
+setInterval(() => {
+  checkControlUpdate();
+  const missingReceipt = online > 0 && (ackVersion !== screen.version || displayed < online - hiddenScreens);
+  const expiredOrUnattended = screen.kind === 'quote' && (!online || !quoteRemaining(screen, serverNow()));
+  if (!connected || missingReceipt || expiredOrUnattended || performance.now() - lastPresenceAt >= 5000) checkDisplay();
+}, 1000);
 function applyLiveClear(boundary) {
   if (liveText.applyClear(boundary) && clearLiveDialog.open) {
     clearLiveDialog.close();

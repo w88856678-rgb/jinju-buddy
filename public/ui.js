@@ -1,4 +1,23 @@
+import { displayProtocol } from './show-timing.js';
+
 export const base = location.pathname.replace(/\/(control|stage)\/?$/, '');
+let requiredProtocol = 0;
+export const needsDisplayUpdate = () => requiredProtocol > displayProtocol;
+function checkProtocol(value) {
+  if (!Number.isSafeInteger(value) || value <= Math.max(requiredProtocol, displayProtocol)) return;
+  requiredProtocol = value;
+  window.dispatchEvent(new Event('buddy-update'));
+}
+export function reloadDisplay() {
+  // A proxy can briefly serve mixed releases. Keep the page usable between attempts.
+  const key = base + '/update/' + location.pathname.split('/').pop();
+  try {
+    const last = JSON.parse(sessionStorage.getItem(key));
+    if (last?.protocol === requiredProtocol && Math.abs(Date.now() - last.at) < 60000) return;
+    sessionStorage.setItem(key, JSON.stringify({ protocol: requiredProtocol, at: Date.now() }));
+  } catch {}
+  location.reload();
+}
 let clockOffset, bestTrip = Infinity, calibratedAt = -Infinity;
 export const serverNow = () => clockOffset === undefined ? Date.now() : performance.now() + clockOffset;
 function syncClock(timestamp, sent) {
@@ -61,6 +80,7 @@ export async function api(path, method = 'GET', data, signal) {
   if (signal) options.signal = signal;
   if (data !== undefined) {
     options.headers = { 'Content-Type': 'application/json' };
+    if (path === 'publish') options.headers['X-Buddy-Display'] = String(displayProtocol);
     options.body = JSON.stringify(data);
   }
   const sent = { monotonic: performance.now(), wall: Date.now() };
@@ -72,8 +92,10 @@ export async function api(path, method = 'GET', data, signal) {
     if (signal?.aborted) throw signal.reason || error;
     throw new Error('后台连接中断，请稍后重试');
   }
+  checkProtocol(result.displayProtocol);
   if (!r.ok) throw Object.assign(new Error(result.error), { status: r.status });
   if (Number.isFinite(result.serverNow)) syncClock(result.serverNow, sent);
+  else if (path === 'publish' && r.headers.has('X-Buddy-Server-Time')) syncClock(Number(r.headers.get('X-Buddy-Server-Time')), sent);
   // Older servers omit serverNow from publish responses. Never use an old
   // history item's timestamp to initialize the clock or wind it back.
   else if (clockOffset !== undefined) syncClock(result.screen?.publishedAt);
@@ -95,6 +117,7 @@ export function socketUrl(role) {
   const url = new URL(base + '/live', location.origin);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('role', role);
+  if (role === 'stage' || role === 'control') url.searchParams.set('display', String(displayProtocol));
   return url.href;
 }
 export function connect(role, onMessage, onStatus) {
@@ -120,6 +143,7 @@ export function connect(role, onMessage, onStatus) {
       if (socket !== ws || stopped) return;
       try {
         const message = JSON.parse(e.data);
+        checkProtocol(message.displayProtocol);
         syncClock(message.serverNow);
         if (serverNow() - message.serverNow > 1500) refreshClock();
         onMessage(message);
@@ -141,6 +165,8 @@ export function connect(role, onMessage, onStatus) {
     else open();
   }
   document.addEventListener('visibilitychange', resume);
+  document.addEventListener('resume', resume);
+  window.addEventListener('focus', resume);
   window.addEventListener('pageshow', resume);
   window.addEventListener('online', resume);
   open();
@@ -151,6 +177,8 @@ export function connect(role, onMessage, onStatus) {
     stop: () => {
       stopped = true;
       document.removeEventListener('visibilitychange', resume);
+      document.removeEventListener('resume', resume);
+      window.removeEventListener('focus', resume);
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('online', resume);
       clearTimeout(timer);

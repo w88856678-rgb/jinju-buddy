@@ -16,7 +16,7 @@ import { QuoteQueue, extractQuote, extractQuoteBatch } from './quotes.js';
 import { bridgeAudio } from './asr.js';
 import { demoAllowance } from './public-demo.js';
 import { quoteText, roles } from '../public/format.js';
-import { quoteDeadline } from '../public/show-timing.js';
+import { displayProtocol, quoteDeadline } from '../public/show-timing.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const controlRow = row => row.quote ? { ...row, quote:quoteText(row.quote), draftText:row.quote, layout:candidateLayout(row.quote),
@@ -35,6 +35,7 @@ const mime = {
 const safeEqual = (a, b) =>
   timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 const loopback = (s) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(s);
+const compatibleDisplay = value => Number.isSafeInteger(Number(value)) && Number(value) >= displayProtocol;
 const validSpeaker = (value) => typeof value === 'string' && /^[1-9]\d*:[0-9]$/.test(value);
 const sendWs = (ws, message) => {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
@@ -76,7 +77,7 @@ async function jsonBody(req) {
   }
 }
 function json(res, object, status = 200) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Buddy-Server-Time': String(Date.now()) });
   res.end(JSON.stringify(object));
 }
 function staticFile(res, file, req) {
@@ -168,8 +169,9 @@ export function createApp(options = {}) {
   }
   const failureLogins = new Map();
   const warmStages = new WeakSet();
-  const stages = new Map(),
+  const stages = new Map(), receiptOwners = new Map(),
     controls = new Set();
+  let awaitingQuote = null, unconfirmedQuoteVersion = null;
   const qrTargets = new Map();
   function cacheTarget(id, target) {
     qrTargets.set(id, target);
@@ -187,14 +189,18 @@ export function createApp(options = {}) {
   const presence = () => {
     const ackVersion = store.screen().version;
     const acknowledged = new Map();
-    let greetingReadyScreens = 0;
-    for (const [ws, last] of stages) {
+    let greetingReadyScreens = 0, outdatedScreens = 0, hiddenScreens = 0;
+    for (const [ws, viewer] of stages) {
+      const { last } = viewer;
+      if (viewer.outdated) outdatedScreens++;
+      if (viewer.hidden) hiddenScreens++;
       if (warmStages.has(ws)) greetingReadyScreens++;
       if (last) acknowledged.set(last.version, { ...last, count: (acknowledged.get(last.version)?.count || 0) + 1 });
     }
     return {
       ackVersion,
       online: stages.size,
+      outdatedScreens, hiddenScreens, unconfirmedQuoteVersion,
       greetingReadyScreens,
       displayed: acknowledged.get(ackVersion)?.count || 0,
       acknowledgements: [...acknowledged.values()],
@@ -206,6 +212,26 @@ export function createApp(options = {}) {
   const presenceEvent = () => {
     if (!shuttingDown && controls.size) privateEvent({ type: 'presence', ...presence() });
   };
+  function recordReceipt(viewer, notice) {
+    if (!viewer || (notice.type !== 'hidden' && notice.type !== 'displayed')) return false;
+    const seq = notice.seq;
+    if (seq === undefined) {
+      if (!viewer.outdated) return false;
+    } else if (!Number.isSafeInteger(seq) || seq <= 0 || seq < viewer.seq) return false;
+    const hidden = notice.type === 'hidden';
+    const screen = hidden ? null : store.screen();
+    if (!hidden && (notice.version !== screen.version ||
+        (screen.kind === 'quote' && quoteDeadline(screen) <= Date.now()))) return false;
+    // A delayed HTTP copy must never undo a newer hide or paint from the socket.
+    if (seq !== undefined && seq === viewer.seq) return hidden === viewer.hidden && (hidden || viewer.last?.version === notice.version);
+    if (seq !== undefined) viewer.seq = seq;
+    const changed = hidden !== viewer.hidden || viewer.last?.version !== screen?.version;
+    viewer.hidden = hidden;
+    viewer.last = screen;
+    if (screen?.version === awaitingQuote) awaitingQuote = null;
+    if (changed) presenceEvent();
+    return true;
+  }
   const segmentEvent = row => {
     privateEvent({type:'segment',row:controlRow(row)});
     if (!row.extra) for (const card of store.cards.affected(row.id)) privateEvent({type:'segment',row:controlRow(card)});
@@ -243,7 +269,7 @@ export function createApp(options = {}) {
   }
   function stageState(screen = store.screen()) {
     const { candidate, ...published } = screen;
-    return { name: cfg.name, screen: presentation(published), serverNow: Date.now() };
+    return { name: cfg.name, screen: presentation(published), serverNow: Date.now(), displayProtocol };
   }
   function scheduleExpiry(screen) {
     clearTimeout(expiryTimer);
@@ -252,6 +278,7 @@ export function createApp(options = {}) {
       const active = store.screen();
       if (active.version !== screen.version || active.kind !== 'quote') return;
       if (quoteDeadline(active) > Date.now()) return scheduleExpiry(active);
+      if (awaitingQuote === active.version) unconfirmedQuoteVersion = active.version;
       updateDisplay(() => store.expireQuote(active.version));
     };
     const remaining = quoteDeadline(screen) - Date.now();
@@ -265,11 +292,13 @@ export function createApp(options = {}) {
     const previous = store.screen().version;
     const screen = change();
     if (screen.version !== previous) {
+      if (screen.kind !== 'idle' || unconfirmedQuoteVersion !== previous) unconfirmedQuoteVersion = null;
+      awaitingQuote = screen.kind === 'quote' ? screen.version : null;
       scheduleExpiry(screen);
       for (const ws of stages.keys()) sendWs(ws, { type: 'screen', ...stageState(screen) });
     }
     const state = { screen: presentation(screen), history: store.history(), ...store.qrState() };
-    privateEvent({ type: 'screen', ...state, ...presence(), serverNow: Date.now() });
+    privateEvent({ type: 'screen', ...state, ...presence(), serverNow: Date.now(), displayProtocol });
     return state;
   }
   function snapshot() {
@@ -277,6 +306,7 @@ export function createApp(options = {}) {
     return {
       name: cfg.name,
       publicDemo,
+      displayProtocol,
       screen: presentation(),
       serverNow: Date.now(),
       history: store.history(),
@@ -324,7 +354,7 @@ export function createApp(options = {}) {
     }
     if (!path.startsWith(base + '/')) throw fail(404, '没有找到这场活动');
     const route = path.slice(base.length);
-    if (get && route === '/api/time') return json(res, { serverNow: Date.now() });
+    if (get && route === '/api/time') return json(res, { serverNow: Date.now(), displayProtocol });
     if (get && ['/control', '/stage'].includes(route))
       return staticFile(res, join(publicDir, route.slice(1) + '.html'));
     if (get && route === '/api/stage') return json(res, stageState());
@@ -340,6 +370,12 @@ export function createApp(options = {}) {
     }
     if (!route.startsWith('/api/')) throw fail(404, '没有找到这个页面');
     if (!get && (!sameOrigin(req) || req.method !== 'POST')) throw fail(403, '只接受本活动控台操作');
+    if (!get && route === '/api/stage/receipt') {
+      const notice = await jsonBody(req);
+      const viewer = receiptOwners.get(notice.key);
+      const received = Number.isSafeInteger(notice.seq) && recordReceipt(viewer, notice);
+      return json(res, { ...stageState(), received });
+    }
     if (route === '/api/login' && !get) {
       const { password, local, guest } = await jsonBody(req);
       if (guest === true && publicDemo) {
@@ -369,6 +405,9 @@ export function createApp(options = {}) {
     if (!authorized(req)) throw fail(401, '此操作需要本场控台权限');
     if (get && route === '/api/services') return json(res, { asrReady: hasAsr(keys()), providers: providers(keys()) });
     if (get && route === '/api/control') return json(res, snapshot());
+    if (get && route === '/api/display-status') return json(res, {
+      screen: presentation(), history: store.history(), ...store.qrState(), ...presence(), serverNow: Date.now(), displayProtocol
+    });
     if (get && route === '/api/qr/target') return json(res, { target: await qrTarget(url.searchParams.get('image') || '') });
     if (get && route === '/api/transcript') {
       const name = encodeURIComponent(cfg.name + '-完整逐字稿.txt');
@@ -402,6 +441,13 @@ export function createApp(options = {}) {
     }
     if (route === '/api/publish') {
       const op = opId(data.op);
+      const isQuote = data.kind === 'quote' || data.kind === 'candidate' ||
+        (data.kind === 'history' && store.history().some(item => item.version === data.version && item.kind === 'quote'));
+      const clientProtocol = req.headers['x-buddy-display'];
+      if (isQuote && (req.headers.origin || req.headers.referer || req.headers['sec-fetch-dest'] || clientProtocol) &&
+          !compatibleDisplay(clientProtocol)) {
+        return json(res, { displayProtocol, error: '控台版本已过期，这句尚未发送。请在新窗口打开本场控台。正在收音的旧窗口请保持打开。' }, 409);
+      }
       if (data.kind === 'cancel-greet')
         return json(res, updateDisplay(() => store.cancelGreeting(op, opId(data.greetingOp))));
       if (data.kind === 'greet') return json(res, updateDisplay(() => store.greet(op, data.currentVersion)));
@@ -539,8 +585,11 @@ export function createApp(options = {}) {
       });
       ws.on('error', () => {});
       if (role === 'stage') {
-        stages.set(ws, null);
-        sendWs(ws, { type: 'screen', ...stageState() });
+        const viewer = { last: null, seq: 0, hidden: false, outdated: !compatibleDisplay(url.searchParams.get('display')) };
+        const key = randomBytes(16).toString('hex');
+        stages.set(ws, viewer);
+        receiptOwners.set(key, viewer);
+        sendWs(ws, { type: 'screen', ...stageState(), receiptKey: key });
         presenceEvent();
         ws.on('message', (raw, binary) => {
           if (binary) return;
@@ -551,25 +600,15 @@ export function createApp(options = {}) {
               presenceEvent();
               return;
             }
-            if (m.type === 'hidden' && stages.get(ws)) {
-              stages.set(ws, null);
-              presenceEvent();
-              return;
-            }
-            if (
-              m.type === 'displayed' &&
-              m.version === store.screen().version &&
-              stages.get(ws)?.version !== m.version
-            ) {
-              stages.set(ws, store.screen());
-              presenceEvent();
-            }
+            if (recordReceipt(viewer, m) && m.type === 'displayed' && m.seq !== undefined)
+              sendWs(ws, { type: 'receipt', version: m.version, seq: m.seq });
           } catch {
             /* Ignore invalid acknowledgements. */
           }
         });
         ws.on('close', () => {
           stages.delete(ws);
+          receiptOwners.delete(key);
           presenceEvent();
         });
       } else if (role === 'control') {

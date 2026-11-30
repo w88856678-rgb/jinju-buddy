@@ -4,6 +4,36 @@ import { readFile } from 'node:fs/promises';
 import { createHmac } from 'node:crypto';
 import { asrUrl } from '../server/asr.js';
 import { mockCloud, sentence, testApp, until, wire } from './support.js';
+import { displayProtocol } from '../public/show-timing.js';
+
+test('旧控台发句不会入库，补交回执只对本次连接、可见状态和当前画面有效', async t => {
+  const app = await testApp();
+  t.after(() => app.cleanup());
+  const request = { kind: 'quote', text: '每句都要有回应', op: 'display-compat' };
+  const browser = { Origin: new URL(app.url).origin };
+  const old = await app.request('publish', request, app.cookie, browser);
+  assert.equal(old.status, 409);
+  assert.match((await old.json()).error, /尚未发送/);
+  assert.equal(app.store.screen().version, 0);
+  const current = await app.request('publish', request, app.cookie, { ...browser, 'X-Buddy-Display': String(displayProtocol) });
+  assert.equal(current.status, 200);
+  assert.equal((await current.json()).screen.version, 1);
+  const stage = wire(app, 'stage&display=' + displayProtocol);
+  const { receiptKey: key } = await stage.wait(m => m.receiptKey);
+  const report = async (data) => (await (await app.request('stage/receipt', data)).json()).received;
+  const painted = { key, type: 'displayed', seq: 1, version: 1 };
+  assert.equal(await report({ ...painted, key: 'unassigned' }), false);
+  assert.equal(await report({ ...painted, version: 0 }), false);
+  assert.equal(await report(painted), true);
+  assert.equal(await report(painted), true);
+  stage.send({ type: 'hidden', seq: 2 });
+  await until(async () => (await (await app.call('display-status')).json()).hiddenScreens === 1);
+  assert.equal(await report(painted), false);
+  assert.equal((await (await app.call('display-status')).json()).displayed, 0);
+  stage.ws.close();
+  await until(async () => (await (await app.call('display-status')).json()).online === 0);
+  assert.equal(await report({ ...painted, seq: 3 }), false);
+});
 
 test('十秒期限在重启后生效，旧句到期或重试不会清掉新句', async (t) => {
   let app = await testApp();

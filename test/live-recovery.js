@@ -36,11 +36,11 @@ try {
     }, skew);
     return page;
   }
-  const desk = await openPage('control', -50000);
+  const desk = await openPage('control', -109000);
   await desk.locator('#no-projector').waitFor();
   assert.equal(await desk.locator('#stage-link-label').innerText(), '本机预览');
   assert(await desk.getByRole('button', { name: '复制本机观众屏地址' }).isEnabled());
-  const screens = await Promise.all([openPage('stage', -50000), openPage('stage', 50000)]);
+  const screens = await Promise.all([openPage('stage', -109000), openPage('stage', 50000)]);
   const receipt = async (n, version) => {
     const s = await (await app.call('control')).json();
     return s.online === 2 && s.screen.version === version && s.ackVersion === version && s.displayed === n;

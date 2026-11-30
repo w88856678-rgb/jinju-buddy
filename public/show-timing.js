@@ -1,5 +1,7 @@
 import { film } from './buddy-frames.js';
 
+// Bump when a previously opened display can no longer follow the on-air protocol.
+export const displayProtocol = 2;
 export const quoteDuration = 10000;
 export const fadeDuration = 200;
 export const quoteRollDuration = 180;
