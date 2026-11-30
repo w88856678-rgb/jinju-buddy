@@ -1,5 +1,5 @@
 import { imageUrl, serverNow } from './ui.js';
-import { matteVersion } from './buddy-painter.js?v=native-matte-1';
+import { matteVersion } from './buddy-painter.js?v=native-playback-2';
 import { ledQr } from './led-qr.js';
 
 // In the approved 25 fps film Buddy starts the downstroke at 2 s

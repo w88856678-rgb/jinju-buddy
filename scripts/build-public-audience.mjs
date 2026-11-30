@@ -32,7 +32,7 @@ for (const file of files) {
       '/fonts/TencentSans-W7.otf',
       'https://jinju-buddy-stage-sync.w88856678.chatgpt.site/font/TencentSans-W7.otf',
     );
-  body = body.replace(/(from '\.\/(?:buddy-painter|buddy-motion|standby-loop|qr-ending)\.js)'/g, "$1?v=native-matte-1'");
+  body = body.replace(/(from '\.\/(?:buddy-painter|buddy-motion|standby-loop|qr-ending)\.js)'/g, "$1?v=native-playback-2'");
   await writeFile(join(out, file), body);
 }
 for (const name of await readdir(join(src, 'assets'))) {

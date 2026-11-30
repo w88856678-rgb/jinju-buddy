@@ -2,9 +2,11 @@
 // using it: some browsers advertise VP9 support but discard its transparency.
 export function createStandbyLoop(frameCount, frameMs) {
   const duration = frameCount * frameMs / 1000;
-  let video, loading = false, ready = false, drawing = false, unsupported = false, retryAt = 0, lastSeek = -Infinity;
+  let video, loading = false, ready = false, drawing = false, unsupported = false, retryAt = 0;
+  let align = true, lastTime = -1, lastProgress = 0;
   function discard() {
     ready = drawing = false;
+    align = true;
     if (video) {
       video.pause();
       URL.revokeObjectURL(video.src);
@@ -53,12 +55,21 @@ export function createStandbyLoop(frameCount, frameMs) {
   }
   function frame(index) {
     if (!ready) { void prepare(); return null; }
-    const target = index * frameMs / 1000, now = performance.now();
-    const delta = Math.abs(target - video.currentTime);
-    const drift = Math.min(delta, Math.abs(duration - delta));
-    if (!video.seeking && drift > .08 && now - lastSeek > 300) {
-      lastSeek = now;
-      video.currentTime = target;
+    const now = performance.now();
+    if (video.currentTime !== lastTime) {
+      lastTime = video.currentTime;
+      lastProgress = now;
+    } else if (!video.seeking && now - lastProgress > 600) {
+      align = true; // Recover a decoder that stopped advancing.
+    }
+    // Align on joins, cue changes, and resume. Once rolling, the movie's own
+    // 25 fps clock keeps the idle performance smooth through network clock updates.
+    if (align && !video.seeking) {
+      const target = index * frameMs / 1000;
+      const delta = Math.abs(target - video.currentTime);
+      if (Math.min(delta, duration - delta) > frameMs / 1000) video.currentTime = target;
+      lastProgress = now;
+      align = false;
     }
     if (video.paused) {
       const playing = video;
@@ -66,11 +77,12 @@ export function createStandbyLoop(frameCount, frameMs) {
         if (video === playing && error.name !== 'AbortError') { unsupported = true; discard(); }
       });
     }
-    drawing = !video.seeking && drift <= .08 && video.readyState >= 2;
+    drawing = !video.seeking && video.readyState >= 2;
     return drawing ? video : null;
   }
   function pause() {
     drawing = false;
+    align = true;
     video?.pause();
   }
   return { frame, pause, get drawing() { return drawing; } };

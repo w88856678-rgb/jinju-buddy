@@ -82,7 +82,8 @@ export function createBuddyPainter(scene) {
     }
     const image = clip || hd || fallback;
     if (!image) return false;
-    if (last?.image === image && last.index === index && last.density === density) return true;
+    const paintedIndex = clip ? Math.floor(clip.currentTime * 1000 / film.frameMs) : index;
+    if (last?.image === image && last.index === paintedIndex && last.density === density) return true;
     const canvas = context.canvas;
     const baseWidth = spec.surface || spec.width, baseHeight = spec.surface || spec.height;
     const width = Math.round(baseWidth * density / 2), height = Math.round(baseHeight * density / 2);
@@ -101,7 +102,7 @@ export function createBuddyPainter(scene) {
     }
     const scale = clip || hd ? '4' : '2';
     if (canvas.dataset.sourceScale !== scale) canvas.dataset.sourceScale = scale;
-    painted.set(context, { image, index, density });
+    painted.set(context, { image, index: paintedIndex, density });
     return true;
   }
   function clear(context) {

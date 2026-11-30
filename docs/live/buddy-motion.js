@@ -1,4 +1,4 @@
-import { matteVersion } from './buddy-painter.js?v=native-matte-1';
+import { matteVersion } from './buddy-painter.js?v=native-playback-2';
 import { film } from './buddy-frames.js';
 import { idleFrame, quotePose, waveActive } from './show-timing.js';
 import { serverNow } from './ui.js';
@@ -148,6 +148,8 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
     playingGreeting: () => host.dataset.motion === 'wave' && frame.hasAttribute('data-greeting-visible'),
     show(next) {
       finishWave(false);
+      if (screen.version === undefined || screen.buddyCue?.playOrigin !== next.buddyCue?.playOrigin ||
+          screen.buddyCue?.startsAt !== next.buddyCue?.startsAt) painter.pauseStandby();
       screen = next;
       if (screen.kind === 'quote') painter.warm('film', 79);
       const waving = enabled && screen.kind === 'idle' && waveActive(screen.buddyCue, serverNow());
