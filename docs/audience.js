@@ -1,7 +1,7 @@
-import { createScene } from './live/scene.js?v=hd-ready-2';
-import { motionAssets, newScreenId } from './live/display-assets.js?v=hd-ready-1';
+import { createScene } from './live/scene.js?v=hd-ready-3';
+import { motionAssets, newScreenId } from './live/display-assets.js?v=hd-ready-3';
 import { stageLook, fontReady } from './live/led-layout.js';
-import { setClock, serverNow, setQr } from './live/ui.js';
+import { setClock, serverNow, setQr } from './live/ui.js?v=hd-ready-3';
 import { quoteRemaining } from './live/show-timing.js';
 
 const query = new URLSearchParams(location.search);
@@ -94,7 +94,7 @@ async function update() {
       offline('现场信号暂时中断，恢复后会自动显示。');
       return;
     }
-    setClock(state.serverNow, performance.now() - start);
+    setClock(state.serverNow, performance.now() - start, state.processingMs);
     failures = 0;
     connected = true;
     overlay.hidden = true;

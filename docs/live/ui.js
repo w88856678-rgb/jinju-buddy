@@ -4,8 +4,9 @@ let origin,
   bestTrip = Infinity,
   calibratedAt = -Infinity;
 export const serverNow = () => (origin === undefined ? Date.now() : performance.now() + origin);
-export function setClock(value, trip) {
+export function setClock(value, elapsed, processing = 0) {
   if (!Number.isFinite(value)) return;
+  const trip = Math.max(0, elapsed - processing);
   const before = serverNow();
   const now = performance.now();
   if (

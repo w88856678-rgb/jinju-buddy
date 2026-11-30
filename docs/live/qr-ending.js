@@ -1,4 +1,4 @@
-import { imageUrl, serverNow } from './ui.js';
+import { imageUrl, serverNow } from './ui.js?v=hd-ready-3';
 import { ledQr } from './led-qr.js';
 
 // In the approved 25 fps film Buddy starts the downstroke at 2 s

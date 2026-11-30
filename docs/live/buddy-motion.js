@@ -1,6 +1,6 @@
 import { film } from './buddy-frames.js';
 import { idleFrame, quotePose, waveActive } from './show-timing.js';
-import { serverNow } from './ui.js';
+import { serverNow } from './ui.js?v=hd-ready-3';
 
 export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, painter) {
   function actor(className) {

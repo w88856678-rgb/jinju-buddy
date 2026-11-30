@@ -12,7 +12,8 @@ const room = process.env.BUDDY_SHARE_ROOM || 'public-demo';
 const port = Number(process.env.BUDDY_SHARE_LOCAL_PORT || 4195);
 if (!['public-demo', 'rehearsal'].includes(room) || !Number.isInteger(port)) throw Error('活动配置无效');
 const local = 'http://127.0.0.1:' + port + '/e/' + room;
-const remote = 'https://jinju-buddy-stage-sync.w88856678.chatgpt.site/v1/' + room;
+const relay = 'https://jinju-buddy-stage-sync.w88856678.chatgpt.site';
+const remote = relay + '/v1/' + room;
 const key = (
   await readFile(
     join(homedir(), 'Library/Application Support/JinjuBuddyPublic/private/audience-publish.key'),
@@ -23,6 +24,8 @@ const viewers = new Map();
 let stopped = false,
   change,
   sentAt = 0,
+  clockOffset,
+  nextClockProbe = 0,
   qrAsset,
   failure = false;
 const replies = { Authorization: 'Bearer ' + key };
@@ -42,11 +45,27 @@ function displayFields(source) {
   if (buddyCue) screen.buddyCue = { startsAt: buddyCue.startsAt, playOrigin: buddyCue.playOrigin };
   return screen;
 }
+async function measureRelayClock() {
+  let bestTrip = Infinity;
+  for (let sample = 0; sample < 3 && !stopped; sample++) {
+    try {
+      const wall = Date.now(), start = performance.now();
+      const { serverNow } = await (await request(relay + '/health')).json();
+      const trip = performance.now() - start;
+      if (Number.isFinite(serverNow) && trip < bestTrip) {
+        bestTrip = trip;
+        clockOffset = wall + trip / 2 - serverNow;
+      }
+    } catch {
+      // A later publication can still use the previous clock sample.
+    }
+  }
+}
 async function shareQr(screen) {
   if (!/^[0-9a-f]{64}$/.test(screen.image)) throw Error('画面二维码标识无效');
   if (qrAsset?.id !== screen.image) {
     const bytes = Buffer.from(await (await request(local + '/qr/' + screen.image + '.png')).arrayBuffer());
-    qrAsset = { id: screen.image, bytes, inline: await inlineQr(bytes), uploaded: false };
+    qrAsset = { id: screen.image, bytes, inline: await inlineQr(bytes), uploaded: false, retryAt: 0 };
   }
   const asset = qrAsset;
   if (asset.inline) screen.qrPng = asset.inline;
@@ -64,6 +83,10 @@ async function shareQr(screen) {
   }
 }
 async function publish() {
+  if (Date.now() >= nextClockProbe) {
+    nextClockProbe = Date.now() + 60000;
+    void measureRelayClock();
+  }
   const started = performance.now();
   const { screen: source, serverNow } = await (await request(local + '/api/stage', {}, 1500)).json();
   const screen = displayFields(source);
@@ -75,7 +98,7 @@ async function publish() {
     await request(remote + '/state', {
       method: 'PUT',
       headers: { ...replies, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ screen, clock }),
+      body: JSON.stringify({ screen, clock, clockOffset }),
     })
   ).json();
   sentAt = Date.now();
