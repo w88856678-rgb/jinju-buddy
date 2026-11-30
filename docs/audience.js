@@ -90,6 +90,11 @@ async function update() {
     connected = true;
     overlay.hidden = true;
     const screen = state.screen;
+    // A restored Mac database can start a new sequence of screen versions.
+    if (screen.version < latest) {
+      location.reload();
+      return;
+    }
     if (screen.version !== latest) {
       latest = screen.version;
       drawn = -1;

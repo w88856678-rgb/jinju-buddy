@@ -34,7 +34,7 @@ async function request(url, options = {}, timeout = 4500) {
 }
 function displayFields(source) {
   const { kind, version, publishedAt, text, image, layout, compact, quoteRunAt, buddyCue } = source;
-  const screen = { kind, version, publishedAt };
+  const screen = { kind, version, publishedAt: kind === 'idle' && publishedAt == null ? 0 : publishedAt };
   if (kind === 'quote') Object.assign(screen, { text, layout, compact, quoteRunAt });
   if (kind === 'qr') screen.image = image;
   if (buddyCue) screen.buddyCue = { startsAt: buddyCue.startsAt, playOrigin: buddyCue.playOrigin };
