@@ -3,7 +3,7 @@ import { fontReady, layoutQuote, overflowHint } from './led-layout.js';
 import { createQrEnding } from './qr-ending.js';
 import { createBuddyMotion } from './buddy-motion.js';
 import { createBuddyPainter } from './buddy-painter.js';
-import { fadeDuration, quoteDeadline, quoteRollDuration, quoteRollAt, waveActive } from './show-timing.js';
+import { fadeDuration, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, waveActive } from './show-timing.js';
 
 export function createScene(host, animate = false) {
   host.innerHTML = '<div class="scene" data-kind="idle"><div class="led-frame">' +
@@ -45,7 +45,7 @@ export function createScene(host, animate = false) {
   function deadline() {
     clearDeadline();
     if (visible?.kind !== 'quote') return;
-    const remaining = quoteDeadline(visible) - serverNow();
+    const remaining = quoteRemaining(visible, serverNow());
     if (remaining <= 0) {
       scene.dataset.kind = 'idle';
       quote.replaceChildren();
@@ -86,7 +86,7 @@ export function createScene(host, animate = false) {
     if (screen.version !== wanted) return false;
     if (screen.kind === 'quote' && !layout) throw Object.assign(new Error(overflowHint), { overflow: true });
     const greeting = buddy.show(screen);
-    const now = serverNow();
+    const now = layout ? Math.max(serverNow(), screen.publishedAt) : serverNow();
     const hasOutgoingQuote = visible?.kind === 'quote' && now >= quoteRollAt(visible) && now < quoteDeadline(visible);
     // Roll from the quote actually on this screen. Network transit must not consume its transition.
     const age = layout && !hasOutgoingQuote ? now - quoteRollAt(screen) : 0;
@@ -129,7 +129,7 @@ export function createScene(host, animate = false) {
     if (screen.version < wanted) return Promise.resolve(false);
     const waitingForGreeting = screen.kind === 'idle' && waveActive(screen.buddyCue, serverNow())
       && !buddy.playingGreeting();
-    if (screen.version === current && !waitingForGreeting)
+    if (screen.version === current && !waitingForGreeting && (screen.kind !== 'quote' || visible))
       return Promise.resolve(screen.kind !== 'quote' || serverNow() < quoteDeadline(screen));
     if (wanted === screen.version && inFlight) return inFlight;
     wanted = screen.version;
@@ -137,5 +137,9 @@ export function createScene(host, animate = false) {
     inFlight = draw(screen).finally(() => { if (wanted === screen.version) inFlight = null; });
     return inFlight;
   }
-  return { show, greetingReady: buddy.greetingReady };
+  function missingQuote(screen) {
+    return screen?.kind === 'quote' && screen.version >= wanted && scene.dataset.kind !== 'quote' &&
+      quoteRemaining(screen, serverNow()) > 0;
+  }
+  return { show, missingQuote, greetingReady: buddy.greetingReady };
 }

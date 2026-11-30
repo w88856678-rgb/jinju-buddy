@@ -4,9 +4,19 @@ export const serverNow = () => clockOffset === undefined ? Date.now() : performa
 function syncClock(timestamp, sent) {
   if (!Number.isFinite(timestamp)) return;
   const received = performance.now();
-  const trip = sent === undefined ? Infinity : received - sent;
-  if (clockOffset !== undefined && (sent === undefined || (trip > bestTrip && received - calibratedAt < 60000))) return;
+  const elapsed = sent && received - sent.monotonic;
+  // A long-delayed response or a request spanning sleep supplies only a lower bound.
+  const measured = sent && elapsed >= 0 && elapsed <= 3500 && Math.abs(Date.now() - sent.wall - elapsed) < 1000;
+  const trip = measured ? elapsed : Infinity;
   const before = serverNow();
+  if (clockOffset !== undefined) {
+    // A pushed timestamp is a lower bound even without a round trip. After
+    // sleep performance.now() can be many seconds behind a fresh publication.
+    if (!measured && timestamp <= before + 50) return;
+    // Keep the better sample while it still agrees with the server's interval.
+    if (measured && trip > bestTrip && received - calibratedAt < 60000 &&
+      before >= timestamp - 50 && before <= timestamp + trip + 50) return;
+  }
   clockOffset = timestamp - received + (Number.isFinite(trip) ? trip / 2 : 0);
   bestTrip = trip;
   calibratedAt = received;
@@ -53,18 +63,33 @@ export async function api(path, method = 'GET', data, signal) {
     options.headers = { 'Content-Type': 'application/json' };
     options.body = JSON.stringify(data);
   }
-  const sent = performance.now();
+  const sent = { monotonic: performance.now(), wall: Date.now() };
   const r = await fetch(base + '/api/' + path, options);
   let result;
   try {
     result = await r.json();
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted) throw signal.reason || error;
     throw new Error('后台连接中断，请稍后重试');
   }
   if (!r.ok) throw Object.assign(new Error(result.error), { status: r.status });
-  syncClock(result.serverNow, sent);
+  if (Number.isFinite(result.serverNow)) syncClock(result.serverNow, sent);
+  // Older servers omit serverNow from publish responses. Never use an old
+  // history item's timestamp to initialize the clock or wind it back.
+  else if (clockOffset !== undefined) syncClock(result.screen?.publishedAt);
   return result;
+}
+export async function timedApi(path, timeoutMs, method = 'GET', data) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await api(path, method, data, controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) throw new DOMException('后台响应超时', 'TimeoutError');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 export function socketUrl(role) {
   const url = new URL(base + '/live', location.origin);
@@ -77,32 +102,47 @@ export function connect(role, onMessage, onStatus) {
     delay = 400,
     timer,
     stopped = false;
+  let clockProbe;
+  function refreshClock() {
+    if (!clockProbe) clockProbe = timedApi('time', 3500)
+      .catch(() => {}).finally(() => { clockProbe = undefined; });
+  }
   function open() {
-    if (stopped) return;
-    ws = new WebSocket(socketUrl(role));
-    ws.onopen = () => {
+    if (stopped || ws?.readyState === WebSocket.CONNECTING || ws?.readyState === WebSocket.OPEN) return;
+    clearTimeout(timer);
+    const socket = ws = new WebSocket(socketUrl(role));
+    socket.onopen = () => {
       delay = 400;
       onStatus(true);
-      api('time').catch(() => {});
+      refreshClock();
     };
-    ws.onmessage = (e) => {
+    socket.onmessage = (e) => {
+      if (socket !== ws || stopped) return;
       try {
         const message = JSON.parse(e.data);
         syncClock(message.serverNow);
+        if (serverNow() - message.serverNow > 1500) refreshClock();
         onMessage(message);
       } catch (error) {
         console.error('无法更新显示', error.name);
       }
     };
-    ws.onclose = () => {
+    socket.onclose = () => {
+      if (socket !== ws || stopped) return;
       onStatus(false);
-      if (!stopped) {
-        timer = setTimeout(open, delay);
-        delay = Math.min(delay * 1.6, 5000);
-      }
+      timer = setTimeout(open, delay);
+      delay = Math.min(delay * 1.6, 5000);
     };
-    ws.onerror = () => ws.close();
+    socket.onerror = () => socket.close();
   }
+  function resume() {
+    if (stopped || document.hidden) return;
+    if (ws?.readyState === WebSocket.OPEN) refreshClock();
+    else open();
+  }
+  document.addEventListener('visibilitychange', resume);
+  window.addEventListener('pageshow', resume);
+  window.addEventListener('online', resume);
   open();
   return {
     send: (data) => {
@@ -110,6 +150,9 @@ export function connect(role, onMessage, onStatus) {
     },
     stop: () => {
       stopped = true;
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('pageshow', resume);
+      window.removeEventListener('online', resume);
       clearTimeout(timer);
       ws?.close();
     },

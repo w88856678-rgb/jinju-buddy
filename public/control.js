@@ -1,5 +1,5 @@
-import { api, base, connect, decorate, imageUrl, op, serverNow } from './ui.js';
-import { quoteDeadline, waveActive, waveDuration } from './show-timing.js';
+import { api, base, connect, decorate, imageUrl, op, serverNow, timedApi } from './ui.js';
+import { quoteRemaining, waveActive, waveDuration } from './show-timing.js';
 import { LiveTranscript } from './live-transcript.js';
 import { clock, maxQuote, quoteText, roles } from './format.js';
 import { createScene } from './scene.js';
@@ -187,8 +187,17 @@ function updateShowLabel() {
   clearTimeout(showLabelTimer);
   const now = serverNow(), cue = screen.buddyCue;
   const waving = waveActive(cue, now);
-  const remaining = screen.kind === 'quote' ? Math.max(0, quoteDeadline(screen) - now) : 0;
+  const remaining = quoteRemaining(screen, now);
   const seconds = Math.ceil(remaining / 1000);
+  const notice = el('no-projector');
+  const awaitingPaint = screen.kind === 'quote' && seconds > 0 && seconds <= 8 &&
+    (ackVersion !== screen.version || !displayed);
+  notice.hidden = !connected || (online > 0 && !awaitingPaint);
+  if (!notice.hidden) {
+    const message = online ? '大屏已连线，画面仍待确认。请让观众窗口保持可见，检查它是否已最小化或切到其他标签页。' :
+      '当前 0 块大屏在线。请在实际输出画面的电脑上打开观众屏。连上后可在上屏记录里重新展示。';
+    if (notice.textContent !== message) notice.textContent = message;
+  }
   const preparing = preparedGreeting !== undefined || publishing === 'greet';
   const waveLabel = now < cue?.startsAt ? '准备打招呼' :
     online && (ackVersion !== screen.version || !displayed) ? '等待大屏显示' : '招呼中';
@@ -203,7 +212,10 @@ function updateShowLabel() {
   if (waving) ticks.push((now < cue.startsAt ? cue.startsAt : cue.startsAt + waveDuration) - now);
   if (ticks.length) showLabelTimer = setTimeout(updateShowLabel, Math.ceil(Math.min(...ticks)) + 1);
 }
-window.addEventListener('buddy-clock', updateShowLabel);
+window.addEventListener('buddy-clock', () => {
+  updateShowLabel();
+  queueMicrotask(() => { if (preview.missingQuote(screen)) setScreen(screen); });
+});
 function updatePresence() {
   const top = !connected
     ? '控台重连中'
@@ -440,6 +452,28 @@ function setQrState(state) {
         });
   }
 }
+let projectorWindow, projectorUrl;
+function openProjector(event) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const url = event.currentTarget.href;
+  if (projectorWindow?.closed === false && url === projectorUrl) {
+    event.preventDefault();
+    projectorWindow.focus();
+    return;
+  }
+  // Keep the audience page visible when the operator uses the desk or a voting tab.
+  const opened = window.open(url, 'buddy-stage-' + base.split('/').pop(), 'popup,width=1024,height=576,resizable=yes');
+  if (!opened) {
+    toast('请把观众页移到独立窗口，或允许浏览器为本站打开窗口。', true);
+    return;
+  }
+  event.preventDefault();
+  opened.opener = null;
+  projectorWindow = opened;
+  projectorUrl = url;
+}
+el('open-stage').onclick = openProjector;
+el('stage-url').onclick = openProjector;
 function updateLook() {
   const look = stageLook(el('stage-look').value);
   el('preview').dataset.look = look;
@@ -447,6 +481,10 @@ function updateLook() {
   url.searchParams.set('look', look);
   el('open-stage').href = url.href;
   if (shareHost && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = shareHost;
+  const onlyHere = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  el('stage-link-label').textContent = onlyHere ? '本机预览' : '投影地址';
+  el('copy-url').disabled = onlyHere;
+  el('local-link-note').hidden = !onlyHere;
   shareUrl = url.href;
   el('stage-url').href = shareUrl;
   el('stage-url').textContent = url.host + url.pathname + url.search;
@@ -923,13 +961,13 @@ async function publish(data) {
   try {
     const image = item?.kind === 'qr' ? item.image : data.kind === 'qr' && lastQr;
     if (image) await ledQr(imageUrl(image));
-    const result = await api('publish', 'POST', { ...data, op: pendingSend.op });
+    const result = await timedApi('publish', 6000, 'POST', { ...data, op: pendingSend.op });
     pendingSend = null;
     setScreen(result.screen, result.history, result.qrRevision);
     publishFeedback(result.screen.version);
     return true;
   } catch (e) {
-    toast(e.message, true);
+    toast(e.name === 'TimeoutError' ? '等待后台确认超时。请查看大屏回执，再次点击可核对同一次发送。' : e.message, true);
     return false;
   } finally {
     publishing = false;

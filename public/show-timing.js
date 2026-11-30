@@ -15,6 +15,10 @@ export function quoteDeadline(screen) {
   return screen.kind === 'quote' ? (Number(screen.publishedAt) || 0) + quoteDuration : null;
 }
 
+export function quoteRemaining(screen, now) {
+  return screen.kind === 'quote' ? Math.min(quoteDuration, Math.max(0, quoteDeadline(screen) - now)) : 0;
+}
+
 export function quoteRollAt(screen) {
   return Math.max(screen.publishedAt, (screen.quoteRunAt ?? screen.publishedAt) + thinkingFrames.length * film.frameMs);
 }

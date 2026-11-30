@@ -1,4 +1,4 @@
-import { api, connect } from './ui.js';
+import { connect, timedApi } from './ui.js';
 import { createScene } from './scene.js';
 import { stageLook } from './led-layout.js';
 
@@ -33,15 +33,12 @@ async function checkScreen() {
   clearTimeout(checkTimer);
   if (checking || document.hidden) return;
   checking = true;
-  const request = new AbortController();
-  const timeout = setTimeout(() => request.abort(), 3500);
   try {
-    const state = await api('stage', 'GET', undefined, request.signal);
-    if (!document.hidden && state.screen.version > latest) render(state);
+    const state = await timedApi('stage', 3500);
+    if (!document.hidden && (state.screen.version > latest || scene.missingQuote(state.screen))) render(state);
   } catch {
     // The socket and the next check can independently restore the current state.
   } finally {
-    clearTimeout(timeout);
     checking = false;
     if (!document.hidden) checkTimer = setTimeout(checkScreen, 1500);
   }
@@ -53,6 +50,9 @@ const live = connect('stage', (m) => { if (m.type === 'screen') render(m); },
     else checkScreen();
   });
 checkScreen();
+window.addEventListener('buddy-clock', () => queueMicrotask(() => {
+  if (!document.hidden && scene.missingQuote(lastScreen?.screen)) render(lastScreen);
+}));
 window.addEventListener('online', checkScreen);
 window.addEventListener('pageshow', checkScreen);
 document.addEventListener('visibilitychange', () => {

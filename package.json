@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server/main.js",
     "test": "node --test test/*.test.js",
-    "test:browser": "node test/browser.js && node test/editor-browser.js"
+    "test:browser": "node test/browser.js && node test/editor-browser.js && node test/live-recovery.js"
   },
   "dependencies": {
     "fontkit": "2.0.4",
