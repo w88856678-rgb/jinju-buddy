@@ -20,7 +20,16 @@ function measure(line, size) {
   return widths.get(line) * size;
 }
 
+const layouts = new Map();
 export function candidateLayout(text, compact = false) {
-  return typeof text === 'string' && quoteText(text).length <= 320 ? fitLedText(text, measure, compact) : null;
+  if (typeof text !== 'string' || text.length > 2500) return null;
+  const key = (compact ? '1:' : '0:') + text;
+  if (layouts.has(key)) return layouts.get(key);
+  const visible = quoteText(text);
+  if (!visible || visible.length > 320) return null;
+  const layout = fitLedText(text, measure, compact);
+  if (layouts.size >= 4096) layouts.delete(layouts.keys().next().value);
+  layouts.set(key,layout);
+  return layout;
 }
 export const fitsCandidate = text => Boolean(candidateLayout(text));

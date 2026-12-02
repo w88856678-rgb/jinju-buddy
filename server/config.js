@@ -9,11 +9,12 @@ const userConfig = join(homedir(), '.config', 'jinju-buddy');
 const read = (path) => (existsSync(path) ? readFileSync(path, 'utf8').trim() : '');
 const local = parseEnv(read(join(root, '.env')));
 const settings = { ...local, ...process.env };
-export const quoteModel = settings.BUDDY_QUOTE_MODEL || 'hy4-flash';
+export const quoteModel = settings.BUDDY_QUOTE_MODEL || 'gpt-6-luna';
 if (!['gpt-6-luna', 'hy4-flash'].includes(quoteModel)) throw new Error('不支持这个金句提炼模型');
 export const quoteModelLabel = quoteModel === 'gpt-6-luna' ? 'GPT-6 Luna' : 'Hy4 Flash';
+export const lunaEndpoint = 'https://api.openai.com/v1/chat/completions';
 export const modelEndpoint = quoteModel === 'gpt-6-luna'
-  ? 'https://api.openai.com/v1/chat/completions'
+  ? lunaEndpoint
   : settings.BUDDY_HY4_ENDPOINT || '';
 export const eventId = settings.BUDDY_EVENT_ID || 's-conference';
 if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(eventId)) throw new Error('活动编号请使用小写字母、数字和短横线');
@@ -31,12 +32,14 @@ export const config = {
 };
 export function credentials() {
   const saved = parseEnv(read(join(userConfig, 'asr.env')));
+  const draftToken = settings.OPENAI_API_KEY || read(join(userConfig, 'openai-api-key.txt'));
   return {
     appId: settings.TENCENTCLOUD_APP_ID || saved.TENCENTCLOUD_APP_ID,
     secretId: settings.TENCENTCLOUD_SECRET_ID || saved.TENCENTCLOUD_SECRET_ID,
     secretKey: settings.TENCENTCLOUD_SECRET_KEY || saved.TENCENTCLOUD_SECRET_KEY,
+    draftToken,
     token: quoteModel === 'gpt-6-luna'
-      ? settings.OPENAI_API_KEY || read(join(userConfig, 'openai-api-key.txt'))
+      ? draftToken
       : modelEndpoint && (settings.TOKENLINK_API_KEY || read(join(userConfig, 'tencent-tokenhub-key.txt'))),
   };
 }

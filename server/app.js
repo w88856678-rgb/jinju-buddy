@@ -1,3 +1,4 @@
+import { manualDraftResponse } from './manual-draft.js';
 import http from 'node:http';
 import https from 'node:https';
 import { createReadStream, existsSync, readFileSync, writeFileSync, statSync } from 'node:fs';
@@ -348,6 +349,7 @@ export function createApp(options = {}) {
       ...presence(),
       asrReady: hasAsr(auth),
       providers: providers(auth),
+      manualReady: Boolean(auth.draftToken),
       modelReady: Boolean(auth.token),
       quoteModel: quoteModelLabel,
       lan: ['127.0.0.1', '::1'].includes(server.address()?.address) ? null : localIps()[0] || null,
@@ -470,6 +472,11 @@ export function createApp(options = {}) {
       return json(res, state);
     }
     const data = await jsonBody(req);
+    if (route === '/api/manual-draft') {
+      const draft = await manualDraftResponse(req, res, data.text, keys().draftToken, allowance?.modelRequest);
+      if (draft && !res.destroyed) json(res, draft);
+      return;
+    }
     if (route === '/api/motion/prepare') {
       if (data.version !== store.screen().version || !/^[a-f0-9]{64}$/u.test(data.image || ''))
         throw fail(409,'画面或二维码已更新');

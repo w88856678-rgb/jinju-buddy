@@ -127,7 +127,7 @@
                   aria-labelledby="live-title" placeholder="开始收音后，这里会连续显示发言原文。"></textarea>
               </section>
               <section class="quotes-pane" aria-labelledby="live-quotes-title">
-                <header class="pane-head"><h3 id="live-quotes-title"><i data-icon="notes"></i>候选金句 <span id="candidate-count">0</span></h3><span>点选上屏</span></header>
+                <header class="pane-head"><h3 id="live-quotes-title"><i data-icon="notes"></i>候选金句 <span id="candidate-count">0</span> <small id="candidate-model" class="candidate-model"></small></h3><span>点选上屏</span></header>
                 <div id="job-status" class="job" role="status" hidden>
                   <span id="job-message"></span>
                 </div>
@@ -163,7 +163,7 @@
             <div class="section-heading">
               <i data-icon="pen"></i>
               <h2 id="compose-title"><label for="quote">手写金句</label></h2>
-              <span class="count" id="quote-count">0 / 320</span>
+              <span class="count" id="quote-count">0 字原稿</span>
             </div>
             <form id="compose-form">
               <textarea
@@ -171,7 +171,7 @@
                 class="quote-input"
                 aria-label="金句输入"
                 aria-describedby="quote-count length-hint"
-                placeholder="写下准备上屏的一句话…"
+                placeholder="写下或粘贴原稿，停笔后自动整理…"
                 rows="2"
                 required
               ></textarea>
@@ -182,10 +182,18 @@
                 <span class="keyboard"
                   ><kbd id="shortcut">Ctrl</kbd><span>+</span><kbd>Enter</kbd><span>发送</span></span
                 ><button class="button primary" id="manual-send" type="submit">
-                  <i data-icon="send"></i>发送到大屏
+                  <i data-icon="send"></i>发送原稿到大屏
                 </button>
               </div>
             </form>
+            <div id="manual-suggestion" class="manual-suggestion" hidden>
+              <span id="manual-draft-status" role="status" aria-live="polite"></span>
+              <div id="manual-draft-lines"></div>
+              <div class="actions">
+                <button class="text-button" type="button" id="manual-draft-retry" hidden>重新整理</button>
+                <button class="button primary" type="button" id="manual-draft-send" hidden disabled><i data-icon="send"></i>发送建议稿</button>
+              </div>
+            </div>
           </section>
         </div>
         <aside class="stack monitor-column">

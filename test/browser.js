@@ -92,7 +92,7 @@ try {
   const write = async (text, expected = text) => {
     await control.getByRole('textbox', { name: '金句输入' }).fill(text);
     const start = performance.now();
-    await control.getByRole('button', { name: '发送到大屏' }).click();
+    await control.getByRole('button', { name: '发送原稿到大屏' }).click();
     await until(async () => (await stage.locator('.led-quote').textContent()) === expected);
     await until(async () => (await control.locator('#preview .led-quote').textContent()) === expected);
     await until(async () => {
@@ -103,7 +103,7 @@ try {
   };
   await control.locator('#quote').fill('！？……');
   assert(await control.locator('#manual-send').isDisabled());
-  assert.equal(await control.locator('#quote-count').textContent(), '0 / 320');
+  assert.equal(await control.locator('#quote-count').textContent(), '4 字原稿');
   await write('「第一句，测试金句！」', '第一句测试金句');
   await waitForMotion(stage, 'listening');
   await waitForMotion(control, 'listening');
@@ -172,7 +172,7 @@ try {
   await app.call('publish', { op: 'offline-manual', kind: 'quote', text: '重连后显示最新金句' });
   await waitForQuote('重连后显示最新金句');
 
-  const draft = '接下来请两位辩手回应同一个问题';
+  const draft = '接下来，请两位辩手回应同一个问题。';
   await control.locator('#quote').fill('接下来，请两位辩手回应同一个问题。');
   assert(await control.locator('#record-play svg').isVisible());
   assert(await control.locator('#record-pause').isHidden());

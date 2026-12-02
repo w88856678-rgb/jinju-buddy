@@ -28,7 +28,7 @@ export function completeThought(row) {
 }
 
 const digits = '零一二三四五六七八九';
-function decimal(token) {
+export function decimal(token) {
   let total = 0, section = 0, digit = 0;
   const units = { 十: 10, 百: 100, 千: 1000, 万: 10000, 亿: 100000000 };
   token = token.replace(/两/gu, '二').replace(/〇/gu, '零');

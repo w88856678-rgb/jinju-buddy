@@ -1197,3 +1197,11 @@ input[type='checkbox'] {
 .compact-option { display:flex; align-items:center; gap:5px; font-size:13px; }
 #source-review blockquote { white-space:pre-line; padding:8px 12px; margin:12px 0; border-left:3px solid var(--edge); max-height:40vh; overflow:auto; }
 #source-review .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+
+.candidate-model { font-size: .68em; font-weight: 400; color: var(--muted, #53685c); white-space: nowrap; }
+.manual-suggestion { margin-top: 12px; padding: 10px 14px; border-left: 3px solid #73947a; background: #f0f4ed; }
+#manual-draft-status { font-size: .88em; color: #476055; }
+#manual-draft-lines span { display: block; font-weight: 700; }
+#manual-draft-lines:not(:empty) { margin: 6px 0; }
+.manual-suggestion .actions { justify-content: flex-end; flex-wrap: wrap; }
+.manual-suggestion .actions:has(> [hidden]:first-child + [hidden]) { display: none; }

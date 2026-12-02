@@ -1,26 +1,30 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { modelEndpoint, quoteModel, quoteModelLabel } from './config.js';
+import { lunaEndpoint, modelEndpoint, quoteModel, quoteModelLabel } from './config.js';
 
 // These are two distinct credential domains. Never forward an API key on redirects.
-const luna = quoteModel === 'gpt-6-luna';
 let retryBusy = false;
 let retryAfter = 0;
 
-async function attempt(token, messages, limit, timeout, charge) {
+async function attempt(token, messages, limit, timeout, charge, model = quoteModel, signal) {
+  signal?.throwIfAborted();
   charge?.();
+  const luna = model === 'gpt-6-luna';
+  const label = luna ? 'GPT-6 Luna' : quoteModelLabel;
   const options = luna
     ? { reasoning_effort: 'none', max_completion_tokens: limit, response_format: { type: 'json_object' }, store: false }
     : { reasoning_effort: 'no_think', max_tokens: limit, temperature: 0 };
   let response, data;
   try {
-    response = await fetch(modelEndpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
+    const timer = AbortSignal.timeout(timeout);
+    response = await fetch(luna ? lunaEndpoint : modelEndpoint, {
+      method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([timer,signal]) : timer,
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: quoteModel, stream: false, ...options, messages }),
+      body: JSON.stringify({ model, stream: false, ...options, messages }),
     });
     if (response.ok) data = await response.text();
   } catch {
-    throw Object.assign(new Error(quoteModelLabel + ' 网关连接失败或超时'), { transient: true });
+    signal?.throwIfAborted();
+    throw Object.assign(new Error(label + ' 网关连接失败或超时'), { transient: true });
   }
   if (!response.ok) {
     const wait = response.headers.get('retry-after');
@@ -28,7 +32,7 @@ async function attempt(token, messages, limit, timeout, charge) {
     const requestId = response.headers.get('x-request-id') || response.headers.get('x-tc-requestid') || '';
     const reference = /^[\w.-]{1,96}$/u.test(requestId) ? ' · 请求 ' + requestId : '';
     await response.body?.cancel().catch(() => {});
-    throw Object.assign(new Error(quoteModelLabel + ' 请求失败（HTTP ' + response.status + '）' + reference), {
+    throw Object.assign(new Error(label + ' 请求失败（HTTP ' + response.status + '）' + reference), {
       transient: [408, 500, 502, 503, 504].includes(response.status), retryDelay: delay,
     });
   }
@@ -38,8 +42,13 @@ async function attempt(token, messages, limit, timeout, charge) {
     const content = choices[0].message.content.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '');
     return JSON.parse(content);
   } catch {
-    throw new Error(quoteModelLabel + ' 返回格式不完整');
+    throw new Error(label + ' 返回格式不完整');
   }
+}
+
+export function requestManualDraft(token, messages, charge, signal) {
+  if (!token) throw new Error('尚未配置 GPT-6 Luna 密钥');
+  return attempt(token, messages, 170, 4500, charge, 'gpt-6-luna', signal);
 }
 
 export async function requestEditorial(token, messages, limit, charge, deadline) {

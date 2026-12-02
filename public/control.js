@@ -1,3 +1,4 @@
+import { bindManualDraft } from './manual-draft.js';
 import { api, base, connect, decorate, imageUrl, needsDisplayUpdate, op, reloadDisplay, serverNow, timedApi } from './ui.js';
 import { assetMask, allMotionAssets, motionAssets } from './display-assets.js';
 import { motionLead, quoteRemaining, scheduledScreen, waveActive, waveDuration } from './show-timing.js';
@@ -52,8 +53,7 @@ let mapping = {},
   confirmingRevision,
   pendingQr,
   asrReady,
-  modelReady,
-  quoteModel = '',
+  modelReady, manualReady = false,
   supportsQrPreparation = false,
   shareUrl,
   selectedFile,
@@ -287,6 +287,7 @@ function updateDisplayAssets() {
   el('display-assets-list').replaceChildren(...rows);
 }
 function updatePresence() {
+  manualDraft.update(Boolean(connected && manualReady),publishing);
   updateDisplayAssets();
   const top = !connected
     ? '控台重连中'
@@ -316,7 +317,7 @@ function updatePresence() {
   const old = connected && online ? acknowledgements.filter((s) => s.version < screen.version) : [];
   el('last-ack').textContent = old.map((s) => s.count + ' 屏上次回执 · ' + screenName(s)).join('　');
   el('last-ack').hidden = !old.length;
-  el('manual-send').disabled = publishing || !validQuote(el('quote').sourceValue || el('quote').value,el('manual-compact').checked);
+  el('manual-send').disabled = publishing || !validQuote(el('quote').value,el('manual-compact').checked);
   el('undo-screen').disabled = !history.some(replayable) || publishing;
   const current = rows.get(screen.candidate?.id);
   const correctionNote = el('screen-correction');
@@ -601,7 +602,8 @@ function snapshot(s) {
   audio = s.audio;
   asrReady = s.asrReady;
   modelReady = s.modelReady;
-  quoteModel = s.quoteModel || '';
+  manualReady = s.manualReady === true;
+  el('candidate-model').textContent = s.quoteModel || '';
   supportsQrPreparation = s.qrPreparation === true;
   readPresence(s);
   shareHost = s.lan;
@@ -927,7 +929,7 @@ function renderJobIssues(all) {
     if (row.status === 'error') unresolved.push(row);
     else if (/补试成功|已采用原话/u.test(row.problem || '')) recovered.push(row);
   }
-  el('model-activity').textContent = [quoteModel && '当前模型 ' + quoteModel, last && '最近候选 ' + timeOf(last)].filter(Boolean).join(' · ');
+  el('model-activity').textContent = last ? '最近候选 ' + timeOf(last) : '';
   const details = el('job-issues');
   details.hidden = !unresolved.length && !recovered.length;
   const service = unresolved.filter(r=>/HTTP|网关|超时|密钥|额度/u.test(r.problem || '')).length;
@@ -970,7 +972,7 @@ function renderLists() {
   const all = combined.filter(r=>!r.extra);
   const ready = combined.filter(row => {
     if (!fontLoaded || !['ready','review'].includes(row.status) || !row.quote) return false;
-    if (!sendableRows.has(row)) sendableRows.set(row, validQuote(row.quote));
+    if (!sendableRows.has(row)) sendableRows.set(row, row.layout === undefined ? validQuote(row.quote) : Boolean(row.layout));
     return sendableRows.get(row);
   });
   liveText.setFinals(all);
@@ -1093,11 +1095,12 @@ function scheduleLists() {
     requestAnimationFrame(renderLists);
   }
 }
+const manualDraft = bindManualDraft(el('quote'), publish);
 function count() {
   const value = el('quote').value;
-  const length = [...quoteText(value)].length;
-  el('quote-count').textContent = length + ' / ' + maxQuote;
-  const raw = el('quote').sourceValue || value;
+  const length = [...value.trim()].length;
+  el('quote-count').textContent = length + ' 字原稿';
+  const raw = value;
   const compact = el('manual-compact');
   const canCompact = Boolean(raw && !layoutQuote(raw) && layoutQuote(raw,true));
   compact.parentElement.hidden = !canCompact;
@@ -1107,7 +1110,7 @@ function count() {
   const hint = quoteHint(raw,compact.checked);
   el('quote-count').dataset.invalid = String(Boolean(hint));
   el('length-hint').hidden = !hint;
-  el('length-hint').textContent = hint;
+  el('length-hint').textContent = hint && quoteText(raw) ? '原稿超过大屏两行，可使用下方的整理建议。' : hint;
   el('quote').setAttribute('aria-invalid', String(Boolean(hint)));
   el('manual-send').disabled = publishing || !validQuote(raw,compact.checked);
   saveDraft(draftKey, value);
@@ -1146,15 +1149,15 @@ async function publish(data) {
   }
 }
 el('manual-compact').onchange = count;
-const finishManualQuote = bindQuoteField(el('quote'), count);
-el('compose-form').onsubmit = (e) => {
+el('quote').oninput = count;
+el('compose-form').onsubmit = e => {
   e.preventDefault();
-  const text = finishManualQuote();
-  if (!text || [...text].length > maxQuote) return toast('请输入 1 至 320 字的金句', true);
-  publish({ kind:'quote', text:el('quote').sourceValue || text,compact:el('manual-compact').checked });
+  const text = el('quote').value.trim(), compact = el('manual-compact').checked;
+  if (manualDraft.composing || !validQuote(text,compact)) return;
+  publish({kind:'quote', text, compact, manualLines:true});
 };
 el('quote').onkeydown = (e) => {
-  if (!e.isComposing && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+  if (!manualDraft.composing && !e.isComposing && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
     el('compose-form').requestSubmit();
   }
@@ -1549,7 +1552,7 @@ el('login-form').onsubmit = async (e) => {
     el('login-error').textContent = err.message;
   }
 };
-el('quote').value = quoteText(loadDraft(draftKey));
+el('quote').value = loadDraft(draftKey);
 el('source').value = pasteDraft?.text || '';
 el('paste-form').hidden = !pasteDraft?.open;
 el('paste-open').setAttribute('aria-expanded', String(!el('paste-form').hidden));
