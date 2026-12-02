@@ -45,7 +45,7 @@ function naturalLines(lines) {
   if (/(?:每[日周月季年]|第|百分之)$/u.test(left) && /^[\d零一二三四五六七八九十百两]/u.test(right)) return false;
   if (/[\d零〇一二三四五六七八九十百千万亿两]$/u.test(left) && (startsWithUnit.test(right) || /^[\d点]/u.test(right))) return false;
   if (/改$/u.test(left) && /^[为成到]/u.test(right)) return false;
-  if (/(?:不|未|没|把|被|第|的|及|和|与|该|从|每|才|仅|均|都|改为|改成|改到)$/u.test(left)) return false;
+  if (/(?:不|未|没|把|被|第|的|及|和|与|该|从|每|才|仅|均|都|只有|仅有|才可|才能|改为|改成|改到)$/u.test(left)) return false;
   return Array.from(words.segment(left + right), part => part.index).includes(left.length);
 }
 function displayLayout(draft, joined) {
@@ -76,7 +76,7 @@ function retainsFacts(source, text) {
     if (text.includes(verb) && !new RegExp('(?:不|非|勿|禁止|无需|不得|不再|不会)'+verb,'u').test(text)) return false;
   return JSON.stringify(numericFacts(source)) === JSON.stringify(numericFacts(text)) &&
     !qualifiers.some(marker => marker.test(source) && !marker.test(text)) &&
-    (!/只有|仅当|唯有|方可/u.test(source) || /只有|仅|唯有|限于|才(?:能|可)|方可/u.test(text));
+    (!/只有|仅当|唯有|方可|才(?:能|可)/u.test(source) || /只有|仅|唯有|限于|才(?:能|可)|方可/u.test(text));
 }
 
 // If the selected idea already fits as a complete original sentence, it can rescue an

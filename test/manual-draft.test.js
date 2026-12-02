@@ -36,3 +36,9 @@ test('不让次数落在行首，重新排版时每周1次保持完整',()=>{
   assert.ok(layout.lines);
   assert.match(layout.lines.join('\n'),/每周1次/u);
 });
+
+test('保留“才能”的必要条件，避免将其写成结果保证',()=>{
+  const raw='每班至少保留3名志愿者，轮岗时服务才能继续。';
+  const suggested=fitManualDraft(raw,{lines:['每班至少保留3名志愿者','确保轮岗时服务继续']});
+  assert.match(suggested.lines.join(''),/才能/u);
+});
