@@ -25,6 +25,7 @@ const { values: args } = parseArgs({
     out: { type: 'string', default: 'output/现场发言验收' },
     browser: { type: 'boolean' },
     timed: { type: 'boolean' },
+    'two-screens': { type: 'boolean' },
     'replay-tencent': { type: 'string' },
     pick: { type: 'string' },
   },
@@ -111,6 +112,7 @@ try {
       });
   });
   let page, stage, activeShot, pageClock;
+  const stages = [];
   if (args.browser || args.timed) {
     const wav = join(app.dir, 'source.wav');
     if (args.browser) {
@@ -140,7 +142,9 @@ try {
     const proj = await browser.newContext({ viewport: { width: 1600, height: 900 } });
     page = await ctrl.newPage();
     stage = await proj.newPage();
-    await stage.goto(app.url + '/stage');
+    stages.push(stage);
+    if (args['two-screens']) stages.push(await browser.newPage());
+    await Promise.all(stages.map(p => p.goto(app.url + '/stage')));
     await page.goto(app.url + '/control');
     await page.locator('#workspace').waitFor();
     await page.locator('#speech-mode').selectOption(args.mode);
@@ -295,9 +299,10 @@ try {
         await send.focus();
         const sentAt = performance.now();
         await page.keyboard.press('Enter');
-        await stage.waitForFunction(text => document.querySelector('.led-quote')?.textContent === text, chosen.quote.replace(/\n/gu, ''));
+        await Promise.all(stages.map(p => p.waitForFunction(
+          text => document.querySelector('.led-quote')?.textContent === text, chosen.quote.replace(/\n/gu, ''))));
         await until(
-          () => observed.messages.some((m) => m.ackVersion === app.store.screen().version && m.displayed > 0),
+          () => observed.messages.some((m) => m.ackVersion === app.store.screen().version && m.displayed === stages.length),
           8000,
         );
         await page.waitForFunction(() => document.querySelector('#screen-status').textContent === '大屏已显示');
@@ -306,6 +311,7 @@ try {
           adapted: Boolean(chosen.quoteEvidence),
           version: app.store.screen().version,
           acknowledged: true,
+          screens: stages.length,
           key: 'Enter',
           receiptMs: Math.round(performance.now() - sentAt),
         };
