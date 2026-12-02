@@ -3,6 +3,7 @@ import test from 'node:test';
 import { extractQuote, extractQuoteBatch, parseDecision } from '../server/quotes.js';
 import { adaptQuote } from '../server/quote-paraphrase.js';
 import { prepareReadings, stagePunctuation } from '../server/quote-reading.js';
+import { quoteModel } from '../server/config.js';
 
 const row = (id, body, extra = {}) => ({ id, body, speaker:'1:0', stream:'session', mode:'speech', ...extra });
 
@@ -48,22 +49,26 @@ test('读稿修复有原话佐证的口吃及明确指物的代词，保留原�
   assert.equal(stagePunctuation('我希望大家好好学习。',false),'我希望大家好好学习。');
 });
 
-test('单次 Hy4 返回可朗读的摘编与独立证据，批次只用同一人已说的内容', async t => {
+test('一次提炼按段关联原话，批次按段号给出两行或等待', async t => {
   const source = row('x','这个方案推进的过程当中，我们发现交接记录很重要。');
   const line = '这个方案推进时，我们发现交接记录很重要。';
   let reply, calls = 0;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     calls++;
     const body = JSON.parse(options.body);
-    assert.equal(body.model, 'hy4-flash');
-    assert.match(body.messages[1].content, /E1/);
+    assert.equal(body.model, quoteModel);
+    const input = JSON.parse(body.messages[1].content);
+    assert.deepEqual(input.原文[0], [1, source.body]);
+    assert(input.本次.includes(1));
     return Response.json({choices:[{message:{content:JSON.stringify(reply)}}]});
   });
-  const use = ['E1','E2'];
-  reply = {status:'ready', use, line};
+  const lines = ['这个方案推进时，','我们发现交接记录很重要。'];
+  reply = {status:'ready', from:1, lines};
   const single = await extractQuote('fixture', source);
-  assert.deepEqual(single, {status:'ready',quote:line,quoteEvidence:source.body,sources:['x']});
-  reply = { decisions:[{at:1,status:'ready',use,line},{at:2,status:'waiting'}] };
+  assert.equal(single.quote.replace(/\n/g,''), line);
+  assert.equal(single.quoteEvidence, source.body);
+  assert.deepEqual(single.sources, ['x']);
+  reply = { decisions:[{at:1,status:'ready',from:1,lines},{at:2,status:'waiting'}] };
   const batch = await extractQuoteBatch('fixture',[source,row('y','如果对方提出新的问题，')],[]);
   assert.deepEqual(batch,[single,{status:'waiting'}]);
   assert.equal(calls, 2);

@@ -1139,6 +1139,12 @@ input[type='checkbox'] {
 .live-columns .empty { justify-content: flex-start; min-height: 75px; }
 .live-columns .empty img { width: 48px; height: 48px; }
 .live-columns .job { margin: 4px 0; padding: 5px 8px; }
+.model-activity { margin: 3px 0; font-size: 13px; }
+.job-issues { font-size: 14px; color: var(--ink); }
+.job-issues summary { width: fit-content; cursor: pointer; }
+#issue-list { max-height: 11rem; overflow-y: auto; }
+.issue-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; }
+.issue-row button { flex-shrink: 0; }
 .live-columns .candidate { padding: 10px 2px; }
 .quote-line { display: flex; align-items: flex-start; gap: 12px; }
 .quote-line .candidate-text { flex: 1; }

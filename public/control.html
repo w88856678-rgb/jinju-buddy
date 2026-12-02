@@ -102,7 +102,7 @@
               ><textarea
                 id="source"
                 rows="3"
-                placeholder="粘贴一段完整发言，交给 Hy4 Flash 提炼"
+                placeholder="粘贴一段完整发言，提炼候选金句"
                 maxlength="4000"
                 required
               ></textarea>
@@ -129,8 +129,13 @@
               <section class="quotes-pane" aria-labelledby="live-quotes-title">
                 <header class="pane-head"><h3 id="live-quotes-title"><i data-icon="notes"></i>候选金句 <span id="candidate-count">0</span></h3><span>点选上屏</span></header>
                 <div id="job-status" class="job" role="status" hidden>
-                  <span id="job-message"></span><button id="retry" class="text-button" hidden>重新提炼</button>
+                  <span id="job-message"></span>
                 </div>
+                <p id="model-activity" class="quiet model-activity"></p>
+                <details id="job-issues" class="job-issues" hidden>
+                  <summary id="issue-count">提炼记录</summary>
+                  <div id="issue-list"></div>
+                </details>
                 <div id="candidates"></div>
                 <button id="more-quotes" type="button" class="text-button" hidden>查看更早候选</button>
                 <div id="empty-candidates" class="empty">

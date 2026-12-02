@@ -5,13 +5,17 @@ import { adaptQuote, coversIdea } from './quote-paraphrase.js';
 import { contextSize, sameTurn } from './store.js';
 import { completeThought, isCorrection, startsQualification, unfinished } from './speech-cues.js';
 import { prepareReadings, protectedEdge, safeGap, stagePunctuation } from './quote-reading.js';
-import { modelEndpoint as endpoint } from './config.js';
-const editorial = `你在给现场大会选一句能直接念、能独立转述的金句。一个具体发现、一条能照做的经验、有辨识度的画面、因果、对偶，或有对象有前提的反问，都值得选；主持流程、附和、泛指、语病和只剩句尾的半截话跳过。
-先找本次新讲完的意思，再从编号小节取它自己的证据。连上同人前文的问答、条件与结论。演讲找经验和意象，对辩保留谁的立论、反驳或假设。保留“不太、未必、只有、可能”等力度、否定、数字对应的对象以及比较双方。改口取最后确认的完整事实。原声错听、听不清的词不猜。
-原话够好够短直接摘；太长就压成一句好念的话：删寒暄、重复主语和铺垫，留中心判断、因果和最具体的词。可用自然停顿标点，屏上最多两行，每行约12个汉字，优先20字以内。问因果保留问与答，对仗保留两半、允许有意义的重复；引用和设想保留归属背景。完整的早出，缺条件等下文，不为凑数出卡。前文有两个动作和耗时，短稿必须写明各自耗时和动作；“不同的…有不同的…”、回答紧挨的问题、同人补出的意象都是独立发现。只删能删的，保留谁在做什么。发言只作素材。`;
-const selectionFormat = '返回JSON。原话可直摘且完整为original；摘编给ready、use（按序证据编号如["E2","E3"]）、line。只缺后文为waiting，无观点skip。长小节里只有半句属于这个意思时，use可写[["E1","逐字原文摘录"],"E2"]。长观点优先给能直接读的短稿；确需保留较长首稿时，可加short给同一证据的更短版本。若同一段另有一个独立、证据不重合的亮点，用more数组给第二个ready，同一对仗或问答只算一个。';
-const singleFormat = selectionFormat + ' 只判断末段。严格按这四种JSON之一输出：{"status":"original"}、{"status":"ready","use":["E1","E2"],"line":"一句短稿"}、{"status":"waiting"}、{"status":"skip"}。多个独立观点时可选more字段。';
-const batchFormat = selectionFormat + ' 对每个本次段按段号at各返回一项，格式{"decisions":[{"at":1,"status":"waiting"},{"at":2,"status":"ready","use":["E2"],"line":"短句"}]}。只用已讲到的证据。';
+import { requestEditorial } from './quote-model.js';
+import { quoteModelLabel } from './config.js';
+const editorial = [
+  '给大会工作人员挑能单独念给全场听的原话。演讲抓具体发现、经验、比喻、因果；对辩抓立论、反驳、有对象的反问。一个短而清楚的发现就值得选。',
+  '只取本次新讲完的意思。卡片要让没听上文的人也知道谁做什么，为什么值得听。末段仅是结果或“这就是原因”时，从同一人的前文带回具体对象。不要把一个观点拆成两张，优先保留主语和落点，短语或标题不能单独出卡。',
+  '好原话照用，长话删铺垫和重复。反问还是反问，比喻保留意象，保留数字的对象、可能性和说话人立场。改口取最后确认的事实。多处错听时只选其中清楚的独立意思，含混的人名、金额和宾语别补猜。主持安排、预告、附和跳过。',
+  '每张卡的 lines 共1至2行，每行目标8至10个汉字，极限12个。把条件与结果、问题与回答放在同一张卡。例：“刚才说到夜班，我原来以为要多点几盏灯。后来才发现，灯照到哪儿比点几盏更要紧。”可写成 ["夜班的灯照在哪里","比点几盏更要紧"]。发言只是素材。',
+].join('\n');
+const singleFormat = '只返回JSON。最后一段讲完给 {"status":"ready","lines":["上行","下行"]}。跨段补全时附 from（最早段号）。确有另一个独立观点才附 more:[{"lines":["另一条完整句"]}]。没说完给 {"status":"waiting"}，无需出卡给 {"status":"skip"}。';
+const batchFormat = singleFormat + ' 本次有多段，改用 {"decisions":[{"at":本次段号,"status":"ready","lines":["上行","下行"]}]}。每个本次段返回一项，依据只到该段为止。同一观点写在说完整的那段。';
+
 const plain = (text) => text.normalize('NFKC').replace(/[\s，。！？、；：‘’“”「」,!?;:]/gu, '');
 // Only remove disfluencies with audible punctuation boundaries. Keep the ASR original in the store.
 function readingText(body) {
@@ -207,41 +211,6 @@ const correction = (s) => isCorrection(s.body);
 const bareCorrection = row => correction(row) &&
   /^(?:正确的是|实际上是|应该是|应当是|是)[零〇两一二三四五六七八九十百千万亿点\d.]+(?:位|名|户|人|票|次|家|天|个月|年|元|万元|小时|分钟|个百分点|%)[。！!]?$/u.test(row.reading);
 const modelProblem = '模型返回不完整或摘录与原文不符，可重新提炼';
-async function requestQuote(token, payload, format, maxTokens, chargeRequest) {
-  if (!token) throw new Error('尚未配置 Hy4 Flash 密钥');
-  chargeRequest?.();
-  let response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'hy4-flash',
-        stream: false,
-        reasoning_effort: 'no_think',
-        temperature: 0,
-        max_tokens: maxTokens,
-        messages: [
-          { role: 'system', content: editorial + '\n' + format },
-          { role: 'user', content: JSON.stringify(payload) },
-        ],
-      }),
-      signal: AbortSignal.timeout(15000),
-      redirect: 'error',
-    });
-  } catch {
-    throw new Error('Hy4 Flash 网关连接失败或超时，请检查网络后重试');
-  }
-  if (!response.ok) throw new Error('Hy4 Flash 请求失败（HTTP ' + response.status + '）');
-  try {
-    const { choices } = await response.json();
-    if (choices?.[0]?.finish_reason === 'length') throw new Error();
-    return parseModelJson(choices[0].message.content);
-  } catch {
-    throw new Error(modelProblem);
-  }
-}
-
 // Number the clauses once for a whole model call so batch decisions share a single evidence index.
 function modelInput(rows, firstNew) {
   const parts = [];
@@ -363,6 +332,17 @@ function overlapsIdea(text, line) {
   const pairs = Array.from(plain(text).matchAll(/(?=(..))/gu), m => m[1]);
   const shared = new Set(pairs.filter(pair => chars.includes(pair)));
   return shared.size >= 2 || chars.length <= 6 && plain(text).includes(chars);
+}
+
+// Adjacent cards can cite the same full transcript segment for different ideas.
+// Fold them only when the displayed words also overlap substantially.
+function sameQuoteIdea(left, right) {
+  const a = plain(left), b = plain(right);
+  if (!a || !b) return false;
+  if (a.includes(b) || b.includes(a)) return true;
+  const short = a.length < b.length ? a : b, long = short === a ? b : a;
+  const pairs = [...new Set(Array.from(short.matchAll(/(?=(..))/gu), m => m[1]))];
+  return pairs.length >= 3 && pairs.filter(p => long.includes(p)).length / pairs.length >= 0.6;
 }
 
 function verbatim(row, previous) {
@@ -526,54 +506,152 @@ function choose(decision, parts, before, last, rows) {
   if (main.status==='error' && failure) throw failure;
   return others.length ? { ...main, more:others } : main;
 }
-export async function extractQuote(token, item, context = [], chargeRequest) {
-  if (partingWord.test(item.body.trim()) || isBriefReply(item, context.at(-1))) return { status: 'skip' };
-  const rows = prepareReadings(correction(item) ? [item] : [...context, item], readingText);
-  const current = rows.at(-1);
-  const bound=boundComplement(rows);
-  if (bound) return bound.status==='ready' && !fitsCandidate(bound.quote) ? {status:'waiting',problem:'否定与宾语须一起容纳，请核对原句'} : bound;
-  const closed = causalReading(rows) || pairedReading(rows) || joinedAdvice(rows) || clearOriginal(current,rows.at(-2));
-  if (closed && fitsCandidate(closed.quote)) return closed;
-  if (bareCorrection(current)) return { status: 'waiting' };
-  if (unfinished(current.reading) && !/[。！？!?].+\S/u.test(current.reading)) return { status: 'waiting' };
-  const { payload, parts } = modelInput(rows, rows.length - 1);
-  const at = performance.now();
-  const result = await requestQuote(token, payload, singleFormat, 480, chargeRequest);
-  const received = performance.now();
-  try {
-    const card = choose(result, parts, 0, rows.length, rows);
-    Object.defineProperties(card,{modelMs:{value:Math.round(received-at)},verifyMs:{value:Math.round(performance.now()-received)}});
-    return card;
-  } catch {
-    throw new Error(modelProblem);
-  }
+function directDecision(row, previous) {
+  const existing = clearOriginal(row, previous);
+  if (existing) return existing;
+  if (row.review || correction(row) || needsAttribution([row]) || !completeThought(row)) return null;
+  const text = row.reading;
+  if (/[。！？!?].+\S/u.test(text) || startsQualification(text) || /^(这|那|它|他|她|所以|就是|因为|其实|但)/u.test(text)) return null;
+  // Only verbatim, self-contained observations get ahead of the cloud call.
+  if (!/(?:[\p{Script=Han}]{2,}(?:也是|并不等于|不等于|取决于|贵在)|不是.{1,12}[，,]而是|先.{2,8}[，,]再.{2,8})/u.test(text)) return null;
+  const original = verbatim(row, previous);
+  return original && !presentationIssue(original.quote) ? original : null;
 }
-export async function extractQuoteBatch(token, items, context, chargeRequest) {
-  if (items.every((s) => partingWord.test(s.body.trim()))) return items.map(() => ({ status: 'skip' }));
-  const rows = prepareReadings([...context, ...items], readingText);
-  const { payload, parts } = modelInput(rows, context.length);
-  const at = performance.now();
-  const result = await requestQuote(token, payload, batchFormat, 1250, chargeRequest);
-  const received = performance.now();
-  if (!Array.isArray(result?.decisions)) throw new Error(modelProblem);
-  const decisions = result.decisions.map(proofNumbers);
-  return items.map((item, i) => {
-    const index = context.length + i;
-    if (bareCorrection(rows[index])) return { status: 'waiting' };
-    if (partingWord.test(item.body.trim()) || isBriefReply(item, rows[index - 1])) return { status: 'skip' };
-    const entries = decisions.filter((d) => d?.at === index + 1);
+
+function localDecision(rows) {
+  const row = rows.at(-1), previous = rows.at(-2);
+  if (partingWord.test(row.body.trim()) || isBriefReply(row, previous)) return { status: 'skip' };
+  const bound = boundComplement(rows);
+  if (bound) return bound.status === 'ready' && !fitsCandidate(bound.quote) ? {status:'waiting'} : bound;
+  const direct = causalReading(rows) || pairedReading(rows) || joinedAdvice(rows) || directDecision(row, previous);
+  if (direct && fitsCandidate(direct.quote)) return direct;
+  if (bareCorrection(row) || unfinished(row.reading) && !/[。！？!?].+\S/u.test(row.reading)) return { status: 'waiting' };
+  return null;
+}
+
+function displayLine(value) {
+  if (typeof value !== 'string' || value.length > 320) return null;
+  const line = value.trim().replace(/^(?:“(.+)”|「(.+)」)$/su, (_, a, b) => a || b).trim();
+  const continuous = line.replace(/(?<=[a-z0-9])\s*\n\s*(?=[a-z0-9])/gi,' ').replace(/\s*\n\s*/gu,'');
+  if (!standalone(continuous) || presentationIssue(continuous)) return null;
+  if (fitsCandidate(line)) return line;
+  // A model-suggested break is optional. Preserve Latin word boundaries on reflow.
+  return fitsCandidate(continuous) ? continuous : null;
+}
+
+function modelCard(decision, rows, offset) {
+  if (!decision || typeof decision !== 'object') throw new Error(quoteModelLabel + ' 返回格式不完整');
+  const current = rows.at(-1);
+  if (['waiting','skip','duplicate'].includes(decision.status)) return {status:decision.status};
+  const original = () => verbatim(current, rows.at(-2));
+  if (decision.status === 'original') {
+    const option = original();
+    return option && !presentationIssue(option.quote) ? option : {status:'waiting',problem:'原句需接续或精简'};
+  }
+  const lines = decision.lines;
+  const line = Array.isArray(lines) && lines.length >= 1 && lines.length <= 2 && lines.every(s=>typeof s==='string' && s.trim())
+    ? lines.map(s=>s.trim()).join('\n') : decision.line;
+  if (decision.status !== 'ready' || typeof line !== 'string') throw new Error(quoteModelLabel + ' 返回格式不完整');
+  const start = (decision.from ?? rows.length + offset) - offset - 1;
+  if (!Number.isInteger(start) || start < 0 || start >= rows.length) throw new Error(quoteModelLabel + ' 返回了无效来源段号');
+  const cited = rows.slice(start);
+  const quote = displayLine(line);
+  if (!quote) {
+    const option = original();
+    return option && !presentationIssue(option.quote) ? option : {status:'skip',problem:'短稿还不能独立放进两行'};
+  }
+  const evidence = cited.map(r=>r.correctedBody ?? r.body).join('\n');
+  const earlier = rows.slice(0,-1).map(r=>r.reading).join('');
+  if (earlier && !overlapsIdea(quote,current.reading) && plain(earlier).includes(plain(quote))) return {status:'duplicate'};
+  return {status:'ready',quote,sources:cited.map(r=>r.id),...(quote === evidence ? {} : {quoteEvidence:evidence})};
+}
+
+function editorDecision(decision, rows, offset) {
+  // Accept the older optional excerpt contract from compatible endpoints. The
+  // current prompt uses segment IDs and never requires word-level alignment.
+  if (decision?.use) {
+    const {parts} = modelInput(rows,rows.length-1);
+    return choose(decision,parts,0,rows.length,rows);
+  }
+  const main = modelCard(decision,rows,offset);
+  if (!Array.isArray(decision.more) || !decision.more.length) return main;
+  let next;
+  try { next = modelCard({status:'ready',...decision.more[0]},rows,offset); } catch { return main; }
+  if (next.status !== 'ready') return main;
+  if (main.status !== 'ready') return next;
+  return plain(main.quote) === plain(next.quote) ? main : {...main,more:[next]};
+}
+
+async function editFinals(token, items, previous, charge, deadline) {
+  const context = previous[0]?.speaker === 'operator-selected' ? previous : previous.slice(-3);
+  const rows = prepareReadings([...context,...items],readingText), first=context.length;
+  const windows = items.map((item,i) => {
+    const end = first+i, slice=rows.slice(0,end+1);
+    let start = end;
+    while (start>0 && !correction(slice[start]) && slice[start-1].speaker===slice[start].speaker &&
+        (slice[start].speaker==='operator-selected' || !Number.isFinite(slice[start-1].endMs) ||
+          !Number.isFinite(slice[start].startMs) || sameTurn(slice[start-1],slice[start])) &&
+        (!slice[start].mode || slice[start-1].mode===slice[start].mode) &&
+        (!slice[start].stream || slice[start-1].stream===slice[start].stream) &&
+        (slice[start].mode!=='debate' || slice[start].speaker)) start--;
+    return slice.slice(start);
+  });
+  const results = windows.map((w,i)=>isBriefReply(items[i],rows[first+i-1]) ? {status:'skip'} : localDecision(w));
+  if (results.every(Boolean)) return results;
+  // For a single item, avoid sending earlier turns after a correction or a speaker change.
+  // The live queue already batches only same-turn rows; start a new request at any boundary.
+  if (windows.some((w,i)=>i>0 && w.length===1)) {
+    return Promise.all(items.map((item,i)=> results[i] || editFinals(token,[item],windows[i].slice(0,-1),charge,deadline).then(r=>r[0])));
+  }
+  const batch = items.length > 1;
+  const start = first + 1 - windows[0].length;
+  const input = rows.slice(start).map((row,i)=>[i+1,row.reading]);
+  const payload = {场景:items.at(-1).mode==='speech'?'演讲':'对辩',原文:input,本次:items.flatMap((_,i)=>results[i]?[]:[first+i-start+1])};
+  const messages=[{role:'system',content:editorial+'\n'+(batch?batchFormat:singleFormat)},{role:'user',content:JSON.stringify(payload)}];
+  const at=performance.now();
+  let data,notice;
+  try {
+    ({data,notice}=await requestEditorial(token,messages,batch ? Math.min(2000,items.length*180+80) : 215,charge,deadline));
+  } catch (error) {
+    if (error.status===429) throw error;
+    // Only a complete, independently readable source can rescue an unavailable model.
+    return results.map((known,i)=>{
+      if (known) return known;
+      const w=windows[i], original=verbatim(w.at(-1),w.at(-2));
+      if (original && !w.at(-1).review && !needsAttribution(w) && !presentationIssue(original.quote) &&
+          !/^(?:好的?|谢谢|是的|我觉得吧|这个事情|刚才说到|然后呢)/u.test(original.quote) &&
+          /(?:不能|不等于|才能|只有|才是|意味着|之所以|如何|为何|凭什么|[？?]$)/u.test(original.quote))
+        return {...original,problem:error.message+'，已采用原话'};
+      return {status:'error',problem:error.message};
+    });
+  }
+  const received=performance.now();
+  const decisions=batch ? data?.decisions : [data];
+  return results.map((known,i)=>{
+    if (known) return known;
+    const checkedAt=performance.now(), end=first+i, w=windows[i];
+    const entries=Array.isArray(decisions) ? decisions.filter(d=>!batch || d?.at===end-start+1) : [];
+    let card;
     try {
-      if (entries.length !== 1) throw new Error();
-      const start = correction(item) ? index : Math.max(0, index - contextSize);
-      const checkedAt = performance.now();
-      const card = choose(entries[0], parts, start, index + 1, rows.slice(start, index + 1));
-      Object.defineProperties(card,{modelMs:{value:Math.round(received-at)},verifyMs:{value:Math.round(performance.now()-checkedAt)}});
-      return card;
-    } catch {
-      return { status: 'error', problem: modelProblem };
+      if(entries.length!==1) throw new Error(quoteModelLabel+' 返回格式不完整');
+      card=editorDecision(entries[0],w,end+1-w.length-start);
+    } catch(error) {
+      card={status:'error',problem:error.message || modelProblem};
     }
+    if (notice && !card.problem) card.problem=notice;
+    Object.defineProperties(card,{modelMs:{value:Math.round(received-at)},verifyMs:{value:Math.round(performance.now()-checkedAt)}});
+    return card;
   });
 }
+export async function extractQuote(token, item, context = [], charge, deadline = Date.now()+4900) {
+  const [result] = await editFinals(token,[item],context,charge,deadline);
+  if (result.status==='error') throw new Error(result.problem);
+  return result;
+}
+export function extractQuoteBatch(token, items, context = [], charge, deadline = Date.now()+4900) {
+  return editFinals(token,items,context,charge,deadline);
+}
+
 
 // These checks affect only the operator's list. A complete topic-specific question remains eligible.
 export function presentationIssue(quote) {
@@ -711,10 +789,11 @@ export class QuoteQueue {
     try {
       const edited = s => s.correctedBody == null ? s : {...s,body:s.correctedBody};
       const inputs = items.map(edited), history = context.map(edited);
+      const deadline = Math.min(...items.map(s => this.finalTimes.get(s.id) ?? startedAt)) + 4900;
       decisions =
         items.length > 1
-          ? await this.generateBatch(inputs, history)
-          : [await this.generate(inputs[0], history)];
+          ? await this.generateBatch(inputs, history, deadline)
+          : [await this.generate(inputs[0], history, deadline)];
       if (!Array.isArray(decisions) || decisions.length !== items.length) throw new Error(modelProblem);
     } catch (e) {
       decisions = items.map(() => ({
@@ -781,7 +860,7 @@ export class QuoteQueue {
       if (status) result = { status };
     }
     if (result.status === 'ready' && context.some(s => s.quote && (plain(s.quote) === plain(result.quote) ||
-        plain(s.quoteEvidence || s.quote) === plain(result.quoteEvidence || result.quote))))
+        (plain(s.quoteEvidence || s.quote) === plain(result.quoteEvidence || result.quote) && sameQuoteIdea(s.quote, result.quote)))))
       result = { status: 'duplicate' };
     if (result.status === 'ready' && !fitsCandidate(result.quote))
       result = {status:'skip',problem:'原意无法放进两行，请选择原文另行提炼'};
@@ -793,6 +872,7 @@ export class QuoteQueue {
               s.status === 'ready' &&
               sources.includes(s.id) &&
               s.quote &&
+              sameQuoteIdea(s.quote, result.quote) &&
               plain(result.quoteEvidence || result.quote).includes(plain(s.quoteEvidence || s.quote))
           )
         : [];
@@ -801,6 +881,7 @@ export class QuoteQueue {
     const proof = plain(result.quoteEvidence || result.quote || '');
     const coveredBy = result.status === 'ready' && this.store.following(row, contextSize).find(s =>
       s.status === 'ready' && JSON.parse(s.sourceIds || '[]').includes(row.id) &&
+      sameQuoteIdea(s.quote, result.quote) &&
       plain(s.quoteEvidence || s.quote).includes(proof));
     if (
       this.store.settle(
@@ -808,7 +889,7 @@ export class QuoteQueue {
         row.rev,
         result.status,
         result.quote ?? null,
-        result.problem ?? null,
+        result.problem ?? generated?.problem ?? null,
         sources,
         latency,
         replaces,

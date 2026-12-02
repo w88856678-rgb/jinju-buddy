@@ -276,14 +276,15 @@ try {
     const pool = visibleCards.filter(s=>s.status==='ready')
       .map(s => ({ ...s, quote: quoteText(s.quote) }));
     await page.waitForFunction(n => Number(document.querySelector('#candidate-count').textContent) === n, visibleCards.length);
-    const enabled = await page.locator('.candidate:has(.send-candidate:enabled) .candidate-text').allTextContents();
+    const enabled = await page.locator('.candidate:has(.send-candidate:enabled) .candidate-text').evaluateAll(
+      nodes => nodes.map(node => decodeURIComponent(node.id.slice('quote-'.length))));
     const requested = args.pick && pool.find((s) => s.quote.includes(args.pick));
-    const chosen = args.pick ? requested : !args.timed && pool.find((s) => enabled.includes(s.quote));
+    const chosen = args.pick ? requested : !args.timed && pool.find((s) => enabled.includes(s.id));
     if (args.pick && !requested) evidence.selection = '未找到指定候选';
     if (chosen) {
       const card = page
         .locator('.candidate')
-        .filter({ has: page.locator('.candidate-text').filter({hasText:chosen.quote}) })
+        .filter({ has: page.locator('[id="quote-' + encodeURIComponent(chosen.id) + '"]') })
         .first();
       const send = card.getByRole('button', { name: '发送', exact: true });
       if (await send.isDisabled()) {
@@ -293,7 +294,7 @@ try {
         await send.focus();
         const sentAt = performance.now();
         await page.keyboard.press('Enter');
-        await stage.waitForFunction(text => document.querySelector('.led-quote')?.textContent === text, chosen.quote);
+        await stage.waitForFunction(text => document.querySelector('.led-quote')?.textContent === text, chosen.quote.replace(/\n/gu, ''));
         await until(
           () => observed.messages.some((m) => m.ackVersion === app.store.screen().version && m.displayed > 0),
           8000,

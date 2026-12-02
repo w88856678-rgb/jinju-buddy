@@ -9,7 +9,7 @@
 - [工作人员控台](https://w88856678-rgb.github.io/jinju-buddy/?view=control)，在运行后台的 Mac 上打开。
 - [完整动效演示](https://w88856678-rgb.github.io/jinju-buddy/#demo)，可随时回看。
 
-开场时保持 Mac 登录、唤醒、联网。Mac 通过 HTTPS 将已点选的画面发至云端。观众页从云端读取当前画面，绘制后回报，Mac 控台可查看回执。两个 GitHub Pages 入口固定。开场前打开投影页，等控台 LED 监看里的每块投影显示「高清就绪」。编号后面的四位代码也显示在投影页的标签标题上。体验场共用每天 24 小时云端收音和 10,000 次 Hy4 请求，按北京时间零点更新。
+开场时保持 Mac 登录、唤醒、联网。Mac 通过 HTTPS 将已点选的画面发至云端。观众页从云端读取当前画面，绘制后回报，Mac 控台可查看回执。两个 GitHub Pages 入口固定。开场前打开投影页，等控台 LED 监看里的每块投影显示「高清就绪」。编号后面的四位代码也显示在投影页的标签标题上。体验场共用每天 24 小时云端收音和 10,000 次金句模型请求，按北京时间零点更新。
 
 ## 自己运行
 
@@ -17,7 +17,7 @@
 
 设置 `BUDDY_EVENT_ID=public-demo` 和 `BUDDY_PUBLIC_DEMO=1` 后，访客可直接体验控台。公开体验使用活动目录下独立的 `open-rehearsal` 数据库目录。关闭开关后，控台恢复使用原口令和原活动库。
 
-收音需要服务端腾讯云实时语音识别凭据，提炼需要配置接收该密钥的 Hy4 Flash 接口 `BUDDY_HY4_ENDPOINT` 和 `TOKENLINK_API_KEY`。支持 WebSocket 的 HTTPS 入口可用于外部设备收音。服务器可通过 `BUDDY_FONT_DIR` 使用自己的腾讯体 W3/W7。
+收音使用服务端腾讯云实时语音识别凭据。金句提炼可通过 `BUDDY_QUOTE_MODEL` 选择 `gpt-6-luna` 或 `hy4-flash`。Luna 通过 OpenAI 官方接口读取服务端 `OPENAI_API_KEY` 或 `~/.config/jinju-buddy/openai-api-key.txt`。Hy4 使用其专属的 `BUDDY_HY4_ENDPOINT` 和 `TOKENLINK_API_KEY`。支持 WebSocket 的 HTTPS 入口可用于外部设备收音。服务器可通过 `BUDDY_FONT_DIR` 使用自己的腾讯体 W3/W7。
 
 ## 验证
 

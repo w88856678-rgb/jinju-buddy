@@ -53,6 +53,7 @@ let mapping = {},
   pendingQr,
   asrReady,
   modelReady,
+  quoteModel = '',
   shareUrl,
   selectedFile,
   savedTarget,
@@ -571,6 +572,7 @@ function snapshot(s) {
   audio = s.audio;
   asrReady = s.asrReady;
   modelReady = s.modelReady;
+  quoteModel = s.quoteModel || '';
   readPresence(s);
   shareHost = s.lan;
   updateLook();
@@ -886,6 +888,50 @@ function speakerExcerpt(row) {
 el('more-quotes').onclick = () => { candidateLimit += 30; scheduleLists(); };
 // Row updates replace the object. A two-hour session only measures newly received cards.
 const sendableRows = new WeakMap();
+let issueSignature;
+function renderJobIssues(all) {
+  let last = 0;
+  const unresolved = [], recovered = [];
+  for (const row of all) {
+    if (row.quote && row.finishedAt > last) last = row.finishedAt;
+    if (row.status === 'error') unresolved.push(row);
+    else if (/补试成功|已采用原话/u.test(row.problem || '')) recovered.push(row);
+  }
+  el('model-activity').textContent = [quoteModel && '当前模型 ' + quoteModel, last && '最近候选 ' + timeOf(last)].filter(Boolean).join(' · ');
+  const details = el('job-issues');
+  details.hidden = !unresolved.length && !recovered.length;
+  const service = unresolved.filter(r=>/HTTP|网关|超时|密钥|额度/u.test(r.problem || '')).length;
+  el('issue-count').textContent = [
+    service && service + ' 段服务异常',
+    unresolved.length > service && (unresolved.length - service) + ' 段输出待处理',
+    recovered.length && recovered.length + ' 段已恢复',
+  ].filter(Boolean).join(' · ');
+  if (!details.open) { issueSignature = undefined; return; }
+  const list = [...unresolved.reverse(),...recovered.reverse()];
+  const signature = JSON.stringify(list.map(r=>[r.id,r.rev,r.status,r.problem]));
+  if (signature === issueSignature) return;
+  issueSignature = signature;
+  el('issue-list').replaceChildren(...list.map(row=>{
+    const item = node('div','issue-row');
+    const detail = ['第 ' + row.sequence + ' 段', timeOf(row.finishedAt),
+      row.latencyMs != null && (row.latencyMs / 1000).toFixed(1) + ' 秒', row.problem || '需要重新提炼'];
+    item.append(node('span','', detail.filter(Boolean).join(' · ')));
+    if (row.status === 'error') {
+      const retry = node('button','text-button','补提这段');
+      retry.type = 'button';
+      retry.setAttribute('aria-label','重新提炼第 ' + row.sequence + ' 段');
+      retry.onclick = async () => {
+        retry.disabled = true;
+        try { await api('retry','POST',{id:row.id,rev:row.rev}); }
+        catch (error) { toast(error.message,true); }
+        finally { retry.disabled = false; }
+      };
+      item.append(retry);
+    }
+    return item;
+  }));
+}
+el('job-issues').addEventListener('toggle',scheduleLists);
 function renderLists() {
   viewScheduled = false;
   const combined = [...rows.values()].sort(
@@ -920,13 +966,12 @@ function renderLists() {
   }
   el('candidate-count').textContent = ready.length;
   el('segment-count').textContent = all.length + ' 段';
-  const failed = all.filter(r => r.status === 'error');
+  renderJobIssues(all);
   const pending = all.some(r => r.status === 'pending');
   const collecting = all.some(r => r.status === 'collecting');
-  el('job-status').hidden = !collecting && !pending && !failed.length && modelReady;
-  el('job-message').textContent = failed.length ? failed.length + ' 段提炼失败 · ' + failed.at(-1).problem :
-    pending ? '正在提炼金句…' : collecting ? '等待发言接续…' : modelReady ? '' : '请在后台配置 Hy4 Flash 密钥';
-  el('retry').hidden = !failed.length;
+  el('job-status').hidden = !collecting && !pending && modelReady;
+  el('job-message').textContent = !modelReady ? '请在后台配置提炼模型密钥' :
+    pending ? '正在提炼金句…' : collecting ? '等待发言接续…' : '';
   el('empty-candidates').hidden = visibleCandidates.length > 0 || !el('job-status').hidden;
   const latest = all.at(-1);
   const emptyReasons = { waiting: '最近一段还缺少完整结论。', unconfirmed: '最后一段临时稿需要核对。', duplicate: '最近一段与前文重复。', withdrawn: '发言人已更正，旧候选已收起。', checking: '正在核对发言人的改口。' };
@@ -1233,13 +1278,6 @@ el('paste-form').onsubmit = async (e) => {
     toast(err.message, true);
   } finally {
     submit.disabled = false;
-  }
-};
-el('retry').onclick = async () => {
-  try {
-    await api('retry', 'POST', {});
-  } catch (e) {
-    toast(e.message, true);
   }
 };
 async function refreshDevices() {

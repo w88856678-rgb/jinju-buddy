@@ -443,7 +443,8 @@ export class Store {
   pending() {
     return this.db.prepare("SELECT id FROM segments WHERE status IN ('pending','collecting') ORDER BY startMs,rowid").all();
   }
-  retry() {
+  retry(id, rev) {
+    if (id !== undefined) return this.db.prepare("UPDATE segments SET status='pending',problem=NULL WHERE id=? AND rev=? AND status='error'").run(id,rev).changes > 0;
     this.db.exec("UPDATE segments SET status='pending',problem=NULL WHERE status='error'");
   }
   mapping() {

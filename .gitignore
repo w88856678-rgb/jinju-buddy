@@ -5,6 +5,7 @@ data/
 !.env.example
 *.log
 *.key
+openai-api-key.txt
 *.sqlite*
 .DS_Store
 output/

@@ -7,7 +7,7 @@ import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
 import { readQr } from './qr.js';
-import { config, credentials, hasAsr, providers, root } from './config.js';
+import { config, credentials, hasAsr, providers, quoteModelLabel, root } from './config.js';
 import { candidateLayout } from './quote-fit.js';
 import { incompleteCard } from './quote-integrity.js';
 import { sourceConcern, reportingLead, sourceRef } from './editor-cards.js';
@@ -240,14 +240,14 @@ export function createApp(options = {}) {
     privateEvent({type:'segment',row:controlRow(row)});
     if (!row.extra) for (const card of store.cards.affected(row.id)) privateEvent({type:'segment',row:controlRow(card)});
   };
-  const generate = options.generate || ((s,c)=>extractQuote(keys().token,s,c,allowance?.modelRequest));
+  const generate = options.generate || ((s,c,deadline)=>extractQuote(keys().token,s,c,allowance?.modelRequest,deadline));
   const queue = new QuoteQueue(
     store,
     generate,
     segmentEvent,
     {
       ...options.quoteTiming,
-      generateBatch: options.generateBatch || (!options.generate ? (items, context) => extractQuoteBatch(keys().token, items, context, allowance?.modelRequest) : null),
+      generateBatch: options.generateBatch || (!options.generate ? (items, context, deadline) => extractQuoteBatch(keys().token, items, context, allowance?.modelRequest,deadline) : null),
     }
   );
   const ingest = ({ invalidated = [], correctionUpdates = [], ...row }) => {
@@ -324,6 +324,7 @@ export function createApp(options = {}) {
       asrReady: hasAsr(auth),
       providers: providers(auth),
       modelReady: Boolean(auth.token),
+      quoteModel: quoteModelLabel,
       lan: ['127.0.0.1', '::1'].includes(server.address()?.address) ? null : localIps()[0] || null,
     };
   }
@@ -546,6 +547,15 @@ export function createApp(options = {}) {
       return json(res, { row: controlRow(store.segment(row.id)) });
     }
     if (route === '/api/retry') {
+      if (data.id !== undefined) {
+        const id = String(data.id), row = store.segment(id);
+        if (!row || row.rev !== data.rev || row.correctedBy || row.excluded) throw fail(409, '发言已更新，请查看最新原话');
+        if (store.retry(id, data.rev)) {
+          segmentEvent(store.segment(id));
+          queue.add(id);
+        }
+        return json(res, { ok: true });
+      }
       store.retry();
       privateEvent({ type: 'snapshot', ...snapshot() });
       queue.recover();
