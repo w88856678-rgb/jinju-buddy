@@ -6,7 +6,7 @@ import { homedir, networkInterfaces } from 'node:os';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
-import { readQr } from './qr.js';
+import { inlineQr, readQr } from './qr.js';
 import { config, credentials, hasAsr, providers, quoteModelLabel, root } from './config.js';
 import { candidateLayout } from './quote-fit.js';
 import { incompleteCard } from './quote-integrity.js';
@@ -175,6 +175,30 @@ export function createApp(options = {}) {
     controls = new Set();
   let awaitingQuote = null, unconfirmedQuoteVersion = null, nextScreenNumber = 0;
   const qrTargets = new Map();
+  const inspectedQr = new Map();
+  let qrPreparation;
+  async function prepareQrScreens(id) {
+    const participants = [...stages].filter(([,v]) => v.source === 'local' && v.prepare && !v.hidden)
+      .slice(0, 2).map(([ws]) => ws);
+    if (!participants.length) return { screens:0, ready:0 };
+    const bytes = inspectedQr.get(id) || store.image(id);
+    if (!bytes) throw fail(409, '二维码已更新，请重新选图');
+    const png = await inlineQr(Buffer.from(bytes));
+    if (!png && !store.image(id)) return { screens:participants.length, ready:0 };
+    qrPreparation?.finish();
+    const token = randomBytes(12).toString('hex');
+    return new Promise(resolve => {
+      const pending = new Set(participants);
+      const finish = () => {
+        clearTimeout(timer);
+        if (qrPreparation?.token === token) qrPreparation = null;
+        resolve({ screens:participants.length, ready:participants.length - pending.size });
+      };
+      const timer = setTimeout(finish, 3200);
+      qrPreparation = { token, pending, finish };
+      for (const ws of participants) sendWs(ws, { type:'prepare-qr', token, image:id, png });
+    });
+  }
   function cacheTarget(id, target) {
     qrTargets.set(id, target);
     if (qrTargets.size > 8) qrTargets.delete(qrTargets.keys().next().value);
@@ -425,7 +449,11 @@ export function createApp(options = {}) {
     }
     if (get) throw fail(404, '请求不存在');
     if (route === '/api/qr/inspect') {
-      return json(res, await readQr(await body(req, 8 * 1024 * 1024)));
+      const {target,png} = await readQr(await body(req, 8 * 1024 * 1024),true);
+      const image = createHash('sha256').update(png).digest('hex');
+      inspectedQr.set(image,png);
+      if (inspectedQr.size > 4) inspectedQr.delete(inspectedQr.keys().next().value);
+      return json(res, {target,image});
     }
     if (route === '/api/qr') {
       const op = opId(req.headers['x-operation-id']);
@@ -433,11 +461,19 @@ export function createApp(options = {}) {
       const file = await body(req, 8 * 1024 * 1024);
       const { target, png } = await readQr(file, true);
       const expected = version === undefined ? undefined : Number(version);
+      const expectedScreen = req.headers['x-motion-version'];
+      if (expectedScreen !== undefined && Number(expectedScreen) !== store.screen().version &&
+          !store.db.prepare('SELECT 1 FROM operations WHERE id=?').get(op)) throw fail(409,'画面已切换，已取消递码');
       const state = updateDisplay(() => store.publish(op, null, png, expected));
       cacheTarget(createHash('sha256').update(png).digest('hex'), target);
       return json(res, state);
     }
     const data = await jsonBody(req);
+    if (route === '/api/motion/prepare') {
+      if (data.version !== store.screen().version || !/^[a-f0-9]{64}$/u.test(data.image || ''))
+        throw fail(409,'画面或二维码已更新');
+      return json(res,await prepareQrScreens(data.image));
+    }
     if (route === '/api/qr/remove' || route === '/api/qr/restore') {
       const op = opId(data.op);
       if (!Number.isSafeInteger(data.qrRevision) || data.qrRevision < 0) throw fail(400, '缺少二维码版本');
@@ -476,10 +512,12 @@ export function createApp(options = {}) {
         const id = store.get('lastQr');
         revision = data.qrRevision ?? store.get('qrRevision', 0);
         await qrTarget(id);
+        if (data.motionVersion !== undefined && data.motionVersion !== store.screen().version &&
+            !store.db.prepare('SELECT 1 FROM operations WHERE id=?').get(op)) throw fail(409,'画面已切换，已取消递码');
         content = { kind: 'qr', image: id };
       } else if (data.kind === 'idle') content = { kind: 'idle' };
       else throw fail(400, '没有可展示的内容');
-      return json(res, updateDisplay(() => store.publish(op, content, null, revision)));
+      return json(res, updateDisplay(() => store.publish(op, content, null, revision, data.kind === 'qr' && data.replayMotion === true)));
     }
     if (route === '/api/paste') {
       const body = textField(data.text, 4000, '请粘贴 1 至 4000 字的发言原文');
@@ -613,12 +651,18 @@ export function createApp(options = {}) {
           try {
             const m = JSON.parse(raw);
             if (m.type === 'display-assets') {
+              viewer.prepare = m.prepare === true;
               const assets = assetMask(m.assets);
               const code = typeof m.id === 'string' && /^[0-9a-f]{32}$/.test(m.id) ? m.id.slice(0, 4).toUpperCase() : null;
               if (code && (assets !== viewer.assets || code !== viewer.code)) {
                 Object.assign(viewer, { code, assets });
                 presenceEvent();
               }
+              return;
+            }
+            if (m.type === 'qr-prepared' && qrPreparation && qrPreparation.token === m.token) {
+              qrPreparation.pending.delete(ws);
+              if (!qrPreparation.pending.size) qrPreparation.finish();
               return;
             }
             if (m.type === 'greeting-ready' && !warmStages.has(ws)) {

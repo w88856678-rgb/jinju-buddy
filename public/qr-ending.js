@@ -1,5 +1,4 @@
-import { imageUrl, serverNow } from './ui.js';
-import { ledQr } from './led-qr.js';
+import { serverNow } from './ui.js';
 
 // In the approved 25 fps film Buddy starts the downstroke at 2 s
 // and the flower reaches its lowest point on frame 54 (zero based).
@@ -61,23 +60,18 @@ export function createQrEnding(host, animate, reduce, painter) {
     active?.resolve?.(false);
     active = undefined;
   }
-  function show(screen) {
+  function show(screen, tile, started) {
     stop();
     summary.style.opacity = '0';
     code.replaceChildren();
     delete actor.dataset.frame;
     if (context) painter.clear(context);
-    return new Promise((resolve, reject) => {
-      const run = active = { started: screen.publishedAt, elapsed: 0, frame: -1, opacity: 0,
-        motion: animate && painter.ready('summary'), landingPending: false, holdLandingUntil: 0, ready: false, resolve };
+    tile.dataset.image = screen.image;
+    code.replaceChildren(tile);
+    return new Promise(resolve => {
+      active = { started, elapsed: 0, frame: -1, opacity: 0,
+        motion: animate && painter.ready('summary'), landingPending: false, holdLandingUntil: 0, ready: true, resolve };
       refresh();
-      ledQr(imageUrl(screen.image)).then(({ tile }) => {
-        if (active !== run) return;
-        tile.dataset.image = screen.image;
-        code.replaceChildren(tile);
-        run.ready = true;
-        refresh();
-      }).catch(error => { if (active === run) reject(error); });
     });
   }
   document.addEventListener('visibilitychange', refresh);

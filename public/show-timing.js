@@ -6,6 +6,9 @@ export const quoteDuration = 10000;
 export const fadeDuration = 200;
 export const quoteRollDuration = 180;
 export const waveDuration = film.waveFrames * film.frameMs;
+// The GitHub screen polls through a relay. Send one common cue before either screen starts.
+export const motionLead = 1900;
+export const handoffMs = 140;
 
 // Use the filmed head dip, then the original upward sweep of the red flower.
 export const thinkingFrames = [36, 38, 40, 42, 44, 46, 48, 79];
@@ -49,5 +52,5 @@ export function idleFrame(cue, now) {
 }
 export function planWave(previous, now) {
   // Leave a brief, cancellable beat to settle the idle pose on both screens.
-  return { playOrigin: playOrigin(previous, now), startsAt: now + 360 };
+  return { playOrigin: playOrigin(previous, now), startsAt: now + motionLead };
 }

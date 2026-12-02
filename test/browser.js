@@ -263,10 +263,15 @@ try {
   await until(async () => (await control.locator('#receipt-count').textContent()) === '2 / 2 屏回执');
   const gates = [];
   for (const page of [stage, otherStage]) {
-    let release;
-    const gate = new Promise((resolve) => { release = resolve; });
-    gates.push(release);
-    await page.route('**/qr/*.png', async (route) => { await gate; await route.continue(); }, { times: 1 });
+    await page.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode;
+      const gate = new Promise(resolve => { window.releaseQrDecode = resolve; });
+      HTMLImageElement.prototype.decode = async function () {
+        if (this.src.startsWith('blob:') || this.src.includes('/qr/')) await gate;
+        return decode.call(this);
+      };
+    });
+    gates.push(() => page.evaluate(() => window.releaseQrDecode()));
   }
   const invalid = await sharp({ create: { width: 150, height: 150, channels: 3, background: 'white' } }).png().toBuffer();
   await control.locator('#qr-file').setInputFiles({ name: '纯色.png', mimeType: 'image/png', buffer: invalid });
@@ -286,20 +291,19 @@ try {
     const newId = await until(() => {
       const id = app.store.get('lastQr');
       return id && id !== lastId ? id : null;
-    });
+    }, 8000);
     if (letter === 'a') {
       await until(async () => (await control.locator('#receipt-count').textContent()) === '0 / 2 屏回执');
       assert.equal(await control.locator('#screen-status').textContent(), '已保存，等待大屏显示');
       assert.equal(await control.locator('.confirmed-label:visible').count(), 0);
       assert.ok((await control.locator('#last-ack').textContent()).includes(quote));
-      await stage.locator('.scene[data-kind="qr"]').getByText('精彩时刻总结', { exact: true }).waitFor();
-      assert.equal(await stage.locator('.led-summary').evaluate(e => getComputedStyle(e).opacity), '0');
+      assert.notEqual(await stage.locator('.scene').getAttribute('data-kind'), 'qr');
       assert.equal(await stage.locator('.led-code canvas').count(), 0);
-      gates[0]();
-      await until(async () => (await control.locator('#screen-status').textContent()) === '部分大屏已显示');
+      await gates[0]();
+      await until(async () => (await control.locator('#screen-status').textContent()) === '部分大屏已显示', 6500);
       assert.equal(await control.locator('#receipt-count').textContent(), '1 / 2 屏回执');
-      gates[1]();
-      await until(async () => (await control.locator('#receipt-count').textContent()) === '2 / 2 屏回执');
+      await gates[1]();
+      await until(async () => (await control.locator('#receipt-count').textContent()) === '2 / 2 屏回执', 6500);
       await otherContext.close();
       await until(async () => (await control.locator('#receipt-count').textContent()) === '1 / 1 屏回执');
       assert.equal(await control.locator('#screen-status').textContent(), '仅 1 块大屏已回执');

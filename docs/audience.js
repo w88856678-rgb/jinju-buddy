@@ -1,8 +1,8 @@
-import { createScene } from './live/scene.js?v=hd-ready-3';
-import { motionAssets, newScreenId } from './live/display-assets.js?v=hd-ready-3';
+import { createScene } from './live/scene.js?v=motion-cues-4';
+import { motionAssets, newScreenId } from './live/display-assets.js?v=motion-cues-4';
 import { stageLook, fontReady } from './live/led-layout.js';
-import { setClock, serverNow, setQr } from './live/ui.js?v=hd-ready-3';
-import { quoteRemaining } from './live/show-timing.js';
+import { setClock, serverNow, setQr } from './live/ui.js?v=motion-cues-4';
+import { quoteRemaining } from './live/show-timing.js?v=motion-cues-4';
 
 const query = new URLSearchParams(location.search);
 const room = query.get('room') === 'rehearsal' ? 'rehearsal' : 'public-demo';

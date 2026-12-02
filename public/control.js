@@ -1,6 +1,6 @@
 import { api, base, connect, decorate, imageUrl, needsDisplayUpdate, op, reloadDisplay, serverNow, timedApi } from './ui.js';
 import { assetMask, allMotionAssets, motionAssets } from './display-assets.js';
-import { quoteRemaining, waveActive, waveDuration } from './show-timing.js';
+import { motionLead, quoteRemaining, waveActive, waveDuration } from './show-timing.js';
 import { LiveTranscript } from './live-transcript.js';
 import { clock, maxQuote, quoteText, roles } from './format.js';
 import { createScene } from './scene.js';
@@ -156,6 +156,25 @@ function receiptText() {
   return '大屏已显示';
 }
 let showLabelTimer, preparedGreeting, preparationTimer, previewWarm = false, cancellingGreeting = false;
+let preparingQr = false, qrTicket = 0;
+function discardQrCue() {
+  ++qrTicket;
+  preparingQr = false;
+}
+async function prepareQrCue(image) {
+  if (preparingQr || publishing || !connected) return;
+  const ticket = ++qrTicket, version = screen.version;
+  preparingQr = true;
+  updatePresence();
+  try {
+    await timedApi('motion/prepare', 5500, 'POST', { image, version });
+    if (ticket === qrTicket && version === screen.version && !document.hidden && connected) return version;
+  } catch (error) {
+    if (ticket === qrTicket) toast(error.message || '投影预备未完成，请重新点展示', true);
+  } finally {
+    if (ticket === qrTicket) { preparingQr = false; updatePresence(); }
+  }
+}
 preview.greetingReady.then(() => { previewWarm = true; releasePreparedGreeting(); });
 function discardPreparedGreeting() {
   clearTimeout(preparationTimer);
@@ -169,16 +188,20 @@ function releasePreparedGreeting(timeLimit = false) {
     updateShowLabel();
     return;
   }
-  if (!timeLimit && (!previewWarm || greetingReadyScreens < online)) return;
+  const visibleScreens = projectors.filter(p => !p.hidden);
+  const localScreens = visibleScreens.filter(p => p.source === 'local');
+  const targets = (localScreens.length ? localScreens : visibleScreens).slice(0,2);
+  if (!timeLimit && (!previewWarm || targets.some(p => !(p.assets & motionAssets.hello)))) return;
   discardPreparedGreeting();
   publish({ kind: 'greet', currentVersion: version });
 }
 function requestGreeting() {
   if (preparedGreeting !== undefined || el('greet').disabled) return;
+  discardQrCue();
   preparedGreeting = screen.version;
   updateShowLabel();
   // A newly opened or old projector must not hold the other screens indefinitely.
-  preparationTimer = setTimeout(() => releasePreparedGreeting(true), 1200);
+  preparationTimer = setTimeout(() => releasePreparedGreeting(true), 3200);
   releasePreparedGreeting();
 }
 document.addEventListener('visibilitychange', () => {
@@ -213,13 +236,16 @@ function updateShowLabel() {
   const preparing = preparedGreeting !== undefined || publishing === 'greet';
   const waveLabel = now < cue?.startsAt ? '准备打招呼' :
     online && (ackVersion !== screen.version || !displayed) ? '等待大屏显示' : '招呼中';
-  el('on-air').textContent = screen.kind === 'qr' ? '二维码' : seconds ? '金句 · ' + seconds + ' 秒' : waving ? waveLabel : '待场';
+  const qrStarts = screen.publishedAt + motionLead;
+  el('on-air').textContent = preparingQr || (screen.kind === 'qr' && now < qrStarts) ? '准备递码' :
+    screen.kind === 'qr' ? '二维码' : seconds ? '金句 · ' + seconds + ' 秒' : waving ? waveLabel : '待场';
   const greet = el('greet');
   el('greet-label').textContent = cancellingGreeting ? '正在回到待场' : waving ? waveLabel : preparing ? '准备打招呼…' : 'Buddy 打招呼';
   greet.disabled = !connected || publishing || cancellingGreeting || preparing || screen.kind !== 'idle' || waving;
   el('clear').disabled = !connected || cancellingGreeting || (publishing && publishing !== 'greet') ||
-    (screen.kind === 'idle' && !waving && !preparing);
+    (screen.kind === 'idle' && !waving && !preparing && !preparingQr);
   const ticks = [];
+  if (screen.kind === 'qr' && now < qrStarts) ticks.push(qrStarts - now);
   if (remaining) ticks.push(remaining - (seconds - 1) * 1000);
   if (waving) ticks.push((now < cue.startsAt ? cue.startsAt : cue.startsAt + waveDuration) - now);
   if (ticks.length) showLabelTimer = setTimeout(updateShowLabel, Math.ceil(Math.min(...ticks)) + 1);
@@ -406,12 +432,13 @@ function updateQrButtons() {
   el('cancel-file').hidden = !choosing;
   el('remove-qr').hidden = choosing || !lastQr;
   el('show-saved').hidden = choosing || !lastQr;
+  el('replay-ending').hidden = choosing || !lastQr || screen.kind !== 'qr' || screen.image !== lastQr;
   el('restore-qr').hidden = choosing || !canRestoreQr;
   el('upload').hidden = !choosing;
-  el('upload').disabled = publishing || !selectedFile?.verified || selectedFile.revision !== qrRevision;
+  el('upload').disabled = preparingQr || publishing || !selectedFile?.verified || selectedFile.revision !== qrRevision;
   for (const id of ['qr-file', 'cancel-file', 'remove-qr', 'show-saved', 'restore-qr'])
     el(id).disabled = publishing;
-  el('show-saved').disabled = publishing || Boolean(savedQrError?.invalid);
+  el('show-saved').disabled = el('replay-ending').disabled = preparingQr || publishing || Boolean(savedQrError?.invalid);
 }
 function renderTarget(target, error) {
   const host = el('qr-target');
@@ -1084,6 +1111,7 @@ function count() {
 }
 async function publish(data) {
   if (publishing) return;
+  discardQrCue();
   discardPreparedGreeting();
   let text = data.text;
   const item = data.kind === 'history' && history.find((past) => past.version === data.version);
@@ -1133,6 +1161,7 @@ el('greet').onkeydown = event => {
   if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
 };
 el('clear').onclick = async () => {
+  if (preparingQr) { discardQrCue(); updatePresence(); if (screen.kind === 'idle') return; }
   if (preparedGreeting !== undefined) {
     discardPreparedGreeting();
     updateShowLabel();
@@ -1156,7 +1185,13 @@ el('clear').onclick = async () => {
 };
 el('undo-screen').onclick = () => replay(history.find(replayable));
 el('history').ontoggle = renderHistory;
-el('show-saved').onclick = () => publish({ kind: 'qr', qrRevision });
+async function showSavedQr(replayMotion) {
+  if (!replayMotion && screen.kind === 'qr' && screen.image === lastQr) return toast('这张二维码正在展示');
+  const motionVersion = await prepareQrCue(lastQr);
+  if (motionVersion !== undefined) return publish({ kind:'qr', qrRevision, replayMotion, motionVersion });
+}
+el('show-saved').onclick = () => showSavedQr(false);
+el('replay-ending').onclick = () => showSavedQr(true);
 el('records').ontoggle = scheduleLists;
 el('jump-records').onclick = () => {
   el('records').open = true;
@@ -1325,6 +1360,7 @@ window.addEventListener('pagehide', () => {
   if (mic.phase !== 'idle') mic.release();
 });
 function clearSelection() {
+  discardQrCue();
   fileRevision++;
   if (selectedFile) URL.revokeObjectURL(selectedFile.url);
   selectedFile = null;
@@ -1353,6 +1389,7 @@ async function selectFile(file) {
     if (target !== data.target) throw new Error('LED 预览与上传图片的扫码目标不同，请换图重试。');
     chosen.pitch = pitch;
     chosen.target = target;
+    chosen.image = data.image;
     chosen.verified = true;
   } catch (e) {
     chosen.problem = e.message || '识别失败，请重新选图';
@@ -1427,6 +1464,8 @@ zone.ondrop = (e) => {
 el('upload').onclick = async () => {
   if (!selectedFile?.verified || selectedFile.revision !== qrRevision || publishing) return;
   const current = selectedFile;
+  const motionVersion = await prepareQrCue(current.image);
+  if (motionVersion === undefined || current !== selectedFile) return;
   publishing = true;
   el('upload').disabled = true;
   el('upload').textContent = '正在上传…';
@@ -1438,6 +1477,7 @@ el('upload').onclick = async () => {
         'Content-Type': current.file.type,
         'X-Operation-Id': current.op,
         'X-QR-Revision': String(current.revision),
+        'X-Motion-Version': String(motionVersion),
       },
       body: current.file,
     });

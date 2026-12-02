@@ -1,5 +1,5 @@
 import { film } from './buddy-frames.js';
-import { idleFrame, quotePose, waveActive } from './show-timing.js';
+import { handoffMs, idleFrame, quoteDeadline, quotePose, waveActive } from './show-timing.js';
 import { serverNow } from './ui.js';
 
 export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, painter) {
@@ -19,7 +19,7 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
   greetingCanvas.style.width = greetingCanvas.style.height = greeting.cell / greeting.scale + 'px';
   greetingCanvas.style.top = greeting.top / greeting.scale + 'px';
   let screen = { kind: 'idle' }, raf;
-  let wave, quote, awaitingWave;
+  let wave, quote, awaitingWave, waveOrigin, originalWave, gestureOrigin, originalGesture, liveWave;
 
   host.dataset.motion = 'still';
 
@@ -39,13 +39,19 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
   }
 
   function drawGreeting(cue, now) {
-    const elapsed = now - cue.startsAt;
-    if (elapsed < -140) return false;
+    let elapsed = now - cue.startsAt;
+    if (elapsed < -handoffMs) return false;
     if (wave?.start !== cue.startsAt) {
-      wave = { start: cue.startsAt, animate: Boolean(greet && painter.ready('hello')), index: -1 };
+      wave = { start: cue.startsAt, index: -1 };
       if (greet) painter.clear(greet);
     }
-    if (wave.animate) {
+    if (greet && painter.ready('hello')) {
+      if (wave.index < 0 && liveWave && elapsed >= film.frameMs) {
+        waveOrigin = now;
+        screen = { ...screen, buddyCue:{ ...cue, startsAt:now } };
+        wave.start = now;
+        elapsed = 0;
+      }
       const index = Math.max(0, Math.floor(elapsed / film.frameMs));
       if (wave.index !== index && painter.draw(greet, 'hello', index)) {
         greetingCanvas.style.transform = 'translateX(' + greeting.x[index] / greeting.scale + 'px)';
@@ -55,8 +61,9 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
     }
     if (elapsed < 0) return false;
     if (wave.index < 0) {
-      if (!showIdleStill()) return false;
-      host.removeAttribute('data-performing');
+      // Keep playing the existing idle shot while HD warms. A still does not
+      // acknowledge that the greeting actually started.
+      return false;
     }
     host.dataset.motion = 'wave';
     finishWave(true);
@@ -119,11 +126,25 @@ export function createBuddyMotion(host, greetingCanvas, enabled, reducedMotion, 
   window.addEventListener('buddy-clock', wake);
   return {
     playingGreeting: () => host.dataset.motion === 'wave',
-    show(next) {
+    gestureStart: () => gestureOrigin,
+    show(next, liveChange = false) {
       finishWave(false);
       if (screen.version === undefined || screen.buddyCue?.playOrigin !== next.buddyCue?.playOrigin ||
           screen.buddyCue?.startsAt !== next.buddyCue?.startsAt) painter.pauseStandby();
-      screen = next;
+      const now = serverNow();
+      const anchor = next.quoteRunAt ?? next.publishedAt;
+      if (next.kind === 'quote' && anchor !== originalGesture) {
+        originalGesture = anchor;
+        gestureOrigin = liveChange && quoteDeadline(next) - now >= 1000 ? Math.max(anchor, now) : anchor;
+      }
+      const cue = next.buddyCue;
+      if (cue?.startsAt !== originalWave) {
+        originalWave = cue?.startsAt;
+        liveWave = liveChange && waveActive(cue, now);
+        waveOrigin = liveWave ? Math.max(cue.startsAt, now) : cue?.startsAt;
+      }
+      screen = next.kind === 'quote' ? {...next,quoteRunAt:gestureOrigin}
+        : cue?.startsAt !== undefined ? {...next,buddyCue:{...cue,startsAt:waveOrigin}} : next;
       const waving = enabled && screen.kind === 'idle' && waveActive(screen.buddyCue, serverNow());
       if (!waving) frame.removeAttribute('data-greeting-visible');
       if (screen.kind === 'qr') {

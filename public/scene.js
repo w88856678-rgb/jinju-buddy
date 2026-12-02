@@ -1,9 +1,10 @@
-import { serverNow } from './ui.js';
+import { imageUrl, serverNow } from './ui.js';
+import { ledQr } from './led-qr.js';
 import { fontReady, layoutQuote, overflowHint } from './led-layout.js';
 import { createQrEnding } from './qr-ending.js';
 import { createBuddyMotion } from './buddy-motion.js';
 import { createBuddyPainter } from './buddy-painter.js';
-import { fadeDuration, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, waveActive } from './show-timing.js';
+import { fadeDuration, handoffMs, motionLead, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, waveActive } from './show-timing.js';
 
 export function createScene(host, animate = false) {
   host.innerHTML = '<div class="scene" data-kind="idle"><div class="led-frame">' +
@@ -30,6 +31,41 @@ export function createScene(host, animate = false) {
   }).observe(scene);
 
   let current = -1, wanted = -1, inFlight, roll, fade, outgoingFade, timeout, visible;
+  let preparedQr, ghost;
+  function prepareQr(id, url = imageUrl(id)) {
+    if (preparedQr?.id === id) return preparedQr.task;
+    const task = ledQr(url).catch(error => {
+      if (preparedQr?.task === task) preparedQr = undefined;
+      throw error;
+    });
+    preparedQr = { id, task };
+    return task;
+  }
+  // Freeze the actual outgoing pose for a short dissolve, including a waving Buddy
+  // in the middle of the stage. Only the character is blended.
+  function handoff(incoming) {
+    ghost?.remove();
+    if (!animate || reduce.matches || document.hidden || !visible) return;
+    const frame = scene.querySelector('.led-frame');
+    const node = frame.hasAttribute('data-greeting-visible') ? frame.querySelector('.led-greeting')
+      : visible.kind === 'qr' ? frame.querySelector('.led-qr-buddy')
+      : frame.querySelector('.led-buddy[data-performing] .quote-pose, .led-buddy:not([data-performing]) .idle-pose');
+    if (!node?.dataset.sourceScale) return;
+    const rect = node.getBoundingClientRect(), outer = frame.getBoundingClientRect(), scale = outer.width / 512;
+    if (!scale || !rect.width) return;
+    const still = document.createElement('canvas');
+    still.width = node.width;
+    still.height = node.height;
+    still.getContext('2d').drawImage(node, 0, 0);
+    Object.assign(still.style, {position:'absolute', pointerEvents:'none', zIndex:'3',
+      left:(rect.left-outer.left)/scale+'px', top:(rect.top-outer.top)/scale+'px',
+      width:rect.width/scale+'px',height:rect.height/scale+'px'});
+    frame.append(still);
+    ghost = still;
+    const exit = still.animate([{opacity:1},{opacity:0}],{duration:handoffMs/2,fill:'forwards'});
+    exit.onfinish = () => { still.remove(); if (ghost === still) ghost = undefined; };
+    incoming.animate([{opacity:0},{opacity:0,offset:0.36},{opacity:1}],{duration:handoffMs});
+  }
   function fadeAtEnd(element, remaining) {
     const animation = element.animate([{ opacity: 1 }, { opacity: 0 }], {
       delay: remaining - fadeDuration, duration: fadeDuration, fill: 'forwards', easing: 'ease-in-out',
@@ -85,11 +121,25 @@ export function createScene(host, animate = false) {
     }
     if (screen.version !== wanted) return false;
     if (screen.kind === 'quote' && !layout) throw Object.assign(new Error(overflowHint), { overflow: true });
-    const greeting = buddy.show(screen);
+    let tile, qrStart;
+    const liveChange = Boolean(visible && visible.version !== screen.version && !document.hidden);
+    if (screen.kind === 'qr') {
+      ({tile} = await prepareQr(screen.image));
+      const scheduled = screen.publishedAt + motionLead;
+      const wait = scheduled - handoffMs - serverNow();
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve,wait));
+      if (screen.version !== wanted) return false;
+      const readyAt = serverNow();
+      qrStart = liveChange && readyAt > scheduled ? readyAt + handoffMs : scheduled;
+      if (liveChange) handoff(scene.querySelector('.led-qr-buddy'));
+    } else if (liveChange && (visible.kind === 'qr' || scene.querySelector('.led-frame').hasAttribute('data-greeting-visible'))) {
+      handoff(scene.querySelector('.led-buddy'));
+    }
+    const greeting = buddy.show(screen, liveChange);
     const now = layout ? Math.max(serverNow(), screen.publishedAt) : serverNow();
     const hasOutgoingQuote = visible?.kind === 'quote' && now >= quoteRollAt(visible) && now < quoteDeadline(visible);
     // Roll from the quote actually on this screen. Network transit must not consume its transition.
-    let age = layout && !hasOutgoingQuote ? now - quoteRollAt(screen) : 0;
+    let age = layout && !hasOutgoingQuote ? now - quoteRollAt({...screen,quoteRunAt:buddy.gestureStart()}) : 0;
     // A live screen still rolls in a new line after slow delivery. A browser
     // joining a quote already on screen can show the remaining time immediately.
     if (current >= 0 && age >= quoteRollDuration) age = 0;
@@ -113,7 +163,7 @@ export function createScene(host, animate = false) {
     visible = screen;
     scene.dataset.kind = expired ? 'idle' : screen.kind;
     deadline();
-    if (screen.kind === 'qr' && !await ending.show(screen)) return false;
+    if (screen.kind === 'qr' && !await ending.show(screen, tile, qrStart)) return false;
     if (roll) {
       const active = roll;
       await active.finished;
@@ -151,5 +201,5 @@ export function createScene(host, animate = false) {
   const greetingReady = new Promise(resolve => onAssets(() => {
     if (painter.ready('hello')) resolve();
   }));
-  return { show, missingQuote, greetingReady, onAssets, get assets() { return painter.assets; } };
+  return { show, prepareQr, missingQuote, greetingReady, onAssets, get assets() { return painter.assets; } };
 }

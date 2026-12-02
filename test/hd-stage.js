@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { allMotionAssets } from '../public/display-assets.js';
-import { waveDuration } from '../public/show-timing.js';
+import { motionLead, waveDuration } from '../public/show-timing.js';
 import { readQr } from '../server/qr.js';
 import { testApp, until } from './support.js';
 
@@ -189,8 +189,8 @@ try {
     for (const [name, width] of Object.entries(widths)) assert.deepEqual(proof.sources[name], [width]);
     for (const name of watched) assert(proof.counts[name] >= 20, name + '应完整播放动态帧');
     assert(proof.rolls.some(r => r.duration === 180 && r.start === 'translateY(100%)' && r.end === 'translateY(0%)'));
-    assert(Math.abs(readyQr[i].sincePublish - 2160) < 180);
-    assert(Math.abs(fallbackQr[i].sincePublish - 2160) < 180);
+    assert(Math.abs(readyQr[i].sincePublish - motionLead - 2160) < 180);
+    assert(Math.abs(fallbackQr[i].sincePublish - motionLead - 2160) < 180);
   }
   const skew = (a, b) => Math.abs(a - b);
   const qrSkew = skew(readyQr[0].at, readyQr[1].at);

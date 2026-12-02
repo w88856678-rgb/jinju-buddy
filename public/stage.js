@@ -68,6 +68,11 @@ async function checkScreen() {
   }
 }
 const live = connect('stage', (m) => {
+    if (m.type === 'prepare-qr' && !document.hidden) {
+      const url = m.png ? URL.createObjectURL(new Blob([Uint8Array.from(atob(m.png), c => c.charCodeAt(0))], {type:'image/png'})) : undefined;
+      scene.prepareQr(m.image, url).then(() => live.send({type:'qr-prepared',token:m.token}))
+        .catch(() => {}).finally(() => { if (url) URL.revokeObjectURL(url); });
+    }
     if (m.type === 'receipt' && proof && m.seq === proof.seq && m.version === proof.version) confirmed = true;
     if (m.type === 'screen') {
       if (m.receiptKey) {
@@ -90,7 +95,7 @@ const live = connect('stage', (m) => {
     } else checkScreen();
   });
 function reportAssets() {
-  live.send({ type: 'display-assets', id: viewer, assets: scene.assets });
+  live.send({ type: 'display-assets', id: viewer, assets: scene.assets, prepare:true });
 }
 scene.onAssets(reportAssets);
 checkScreen();

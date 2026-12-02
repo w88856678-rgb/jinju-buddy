@@ -33,7 +33,7 @@ for (const file of files) {
       '/fonts/TencentSans-W7.otf',
       'https://jinju-buddy-stage-sync.w88856678.chatgpt.site/font/TencentSans-W7.otf',
     );
-  body = body.replace(/(from '\.\/(?:buddy-painter|buddy-motion|standby-loop|qr-ending|display-assets|ui)\.js)'/g, "$1?v=hd-ready-3'");
+  body = body.replace(/(from '\.\/(?:buddy-painter|buddy-motion|standby-loop|qr-ending|show-timing|display-assets|ui)\.js)'/g, "$1?v=motion-cues-4'");
   await writeFile(join(out, file), body);
 }
 for (const name of await readdir(join(src, 'assets'))) {

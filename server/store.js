@@ -207,7 +207,7 @@ export class Store {
       this.saveScreen(content);
     });
   }
-  publish(op, content, image, expectedRevision) {
+  publish(op, content, image, expectedRevision, replayMotion = false) {
     return this.once(op, () => {
       if (content?.candidate) {
         const row = this.checkCandidate(content.candidate);
@@ -225,7 +225,9 @@ export class Store {
         this.set('qrRevision', this.get('qrRevision', 0) + 1);
         content = { kind: 'qr', image: id };
       }
-      this.saveScreen(content);
+      const showing = this.screen();
+      if (content.kind !== 'qr' || showing.kind !== 'qr' || content.image !== showing.image || replayMotion)
+        this.saveScreen(content);
     });
   }
   checkCandidate(ref, fromHistory = false) {
