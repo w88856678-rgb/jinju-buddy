@@ -4,7 +4,7 @@ import { fontReady, layoutQuote, overflowHint } from './led-layout.js';
 import { createQrEnding } from './qr-ending.js';
 import { createBuddyMotion } from './buddy-motion.js';
 import { createBuddyPainter } from './buddy-painter.js';
-import { fadeDuration, handoffMs, motionLead, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, waveActive } from './show-timing.js';
+import { fadeDuration, handoffMs, motionLead, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, scheduledScreen, waveActive } from './show-timing.js';
 
 export function createScene(host, animate = false) {
   host.innerHTML = '<div class="scene" data-kind="idle"><div class="led-frame">' +
@@ -179,7 +179,8 @@ export function createScene(host, animate = false) {
     current = screen.version;
     return true;
   }
-  function show(screen) {
+  function show(snapshot) {
+    const screen = scheduledScreen(snapshot);
     if (screen.version < wanted) return Promise.resolve(false);
     const waitingForGreeting = screen.kind === 'idle' && waveActive(screen.buddyCue, serverNow())
       && !buddy.playingGreeting();

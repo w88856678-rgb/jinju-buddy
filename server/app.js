@@ -334,6 +334,7 @@ export function createApp(options = {}) {
     return {
       name: cfg.name,
       publicDemo,
+      qrPreparation: true,
       displayProtocol,
       screen: presentation(),
       serverNow: Date.now(),

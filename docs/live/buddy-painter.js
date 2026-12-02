@@ -1,6 +1,6 @@
 import { film } from './buddy-frames.js';
-import { motionAssets, allMotionAssets } from './display-assets.js?v=motion-cues-4';
-import { createStandbyLoop } from './standby-loop.js?v=motion-cues-4';
+import { motionAssets, allMotionAssets } from './display-assets.js?v=motion-cues-5';
+import { createStandbyLoop } from './standby-loop.js?v=motion-cues-5';
 
 const matteVersion = 'native-matte-1';
 // Keep the original stage registration. Every source uses the native, 4× tile.

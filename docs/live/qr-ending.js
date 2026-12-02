@@ -1,4 +1,4 @@
-import { serverNow } from './ui.js?v=motion-cues-4';
+import { serverNow } from './ui.js?v=motion-cues-5';
 
 // In the approved 25 fps film Buddy starts the downstroke at 2 s
 // and the flower reaches its lowest point on frame 54 (zero based).

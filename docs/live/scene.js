@@ -1,10 +1,10 @@
-import { imageUrl, serverNow } from './ui.js?v=motion-cues-4';
+import { imageUrl, serverNow } from './ui.js?v=motion-cues-5';
 import { ledQr } from './led-qr.js';
 import { fontReady, layoutQuote, overflowHint } from './led-layout.js';
-import { createQrEnding } from './qr-ending.js?v=motion-cues-4';
-import { createBuddyMotion } from './buddy-motion.js?v=motion-cues-4';
-import { createBuddyPainter } from './buddy-painter.js?v=motion-cues-4';
-import { fadeDuration, handoffMs, motionLead, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, waveActive } from './show-timing.js?v=motion-cues-4';
+import { createQrEnding } from './qr-ending.js?v=motion-cues-5';
+import { createBuddyMotion } from './buddy-motion.js?v=motion-cues-5';
+import { createBuddyPainter } from './buddy-painter.js?v=motion-cues-5';
+import { fadeDuration, handoffMs, motionLead, quoteDeadline, quoteRemaining, quoteRollDuration, quoteRollAt, scheduledScreen, waveActive } from './show-timing.js?v=motion-cues-5';
 
 export function createScene(host, animate = false) {
   host.innerHTML = '<div class="scene" data-kind="idle"><div class="led-frame">' +
@@ -179,7 +179,8 @@ export function createScene(host, animate = false) {
     current = screen.version;
     return true;
   }
-  function show(screen) {
+  function show(snapshot) {
+    const screen = scheduledScreen(snapshot);
     if (screen.version < wanted) return Promise.resolve(false);
     const waitingForGreeting = screen.kind === 'idle' && waveActive(screen.buddyCue, serverNow())
       && !buddy.playingGreeting();

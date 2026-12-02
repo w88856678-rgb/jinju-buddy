@@ -41,6 +41,15 @@ export function quotePose(screen, now) {
 export function waveActive(cue, now) {
   return Number.isFinite(cue?.startsAt) && now < cue.startsAt + waveDuration;
 }
+// A Mac that is currently recording may still publish the previous, shorter
+// greeting lead until it can restart. All viewers can derive the same start.
+export function scheduledScreen(screen) {
+  const cue = screen.buddyCue;
+  const start = screen.publishedAt + motionLead;
+  if (screen.kind === 'idle' && cue?.startsAt > screen.publishedAt && cue.startsAt < start)
+    return { ...screen, buddyCue: { ...cue, startsAt: start } };
+  return screen;
+}
 function playOrigin(cue, now) {
   if (Number.isFinite(cue?.startsAt) && now >= cue.startsAt + waveDuration)
     return cue.startsAt + waveDuration;

@@ -1,4 +1,4 @@
-// Opt-in real ASR + Hy4. Runs a separate activity in a temporary database.
+// Opt-in real ASR and quote model. Runs a separate activity in a temporary database.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import WebSocket from 'ws';
 import { chromium } from 'playwright';
-import { credentials, providers } from '../server/config.js';
+import { credentials, providers, quoteModel, quoteModelLabel } from '../server/config.js';
 import { extractQuote, extractQuoteBatch } from '../server/quotes.js';
 import { quoteText } from '../public/format.js';
 import { sentencesOf } from '../server/asr.js';
@@ -32,7 +32,7 @@ const { values: args } = parseArgs({
 assert(args.file, '请提供 --file 录音路径');
 assert(!(args.browser && args.timed), '请选择模拟麦克风或按原声计时的回放');
 const keys = credentials();
-assert(providers(keys)[args.provider] && keys.token, '请先在服务端配置所选识别服务与 Hy4');
+assert(providers(keys)[args.provider] && keys.token, '请先在服务端配置所选识别服务与 ' + quoteModelLabel);
 const ffmpegArgs = ['-loglevel', 'error', '-ss', args.start, '-i', args.file];
 if (args.duration) ffmpegArgs.push('-t', args.duration);
 const decoded = spawnSync('ffmpeg', [...ffmpegArgs, '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], {
@@ -53,8 +53,9 @@ const evidence = {
   startSeconds: Number(args.start),
   durationMs: pcm.length / 32,
   provider: args.provider,
+  quoteModel,
   mode: args.mode,
-  path: recorded ? '固定历史腾讯回调、实际 Hy4 和 Chrome 控台按钮计时' :
+  path: recorded ? '固定历史腾讯回调、实际 ' + quoteModelLabel + ' 和 Chrome 控台按钮计时' :
     args.browser ? 'Chrome 模拟麦克风' : args.timed ? '实时 PCM 与 Chrome 控台按钮计时' : '直接 PCM',
   inputSHA256: createHash('sha256').update(pcm).digest('hex'),
   events: [],

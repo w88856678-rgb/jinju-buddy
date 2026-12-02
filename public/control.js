@@ -1,6 +1,6 @@
 import { api, base, connect, decorate, imageUrl, needsDisplayUpdate, op, reloadDisplay, serverNow, timedApi } from './ui.js';
 import { assetMask, allMotionAssets, motionAssets } from './display-assets.js';
-import { motionLead, quoteRemaining, waveActive, waveDuration } from './show-timing.js';
+import { motionLead, quoteRemaining, scheduledScreen, waveActive, waveDuration } from './show-timing.js';
 import { LiveTranscript } from './live-transcript.js';
 import { clock, maxQuote, quoteText, roles } from './format.js';
 import { createScene } from './scene.js';
@@ -54,6 +54,7 @@ let mapping = {},
   asrReady,
   modelReady,
   quoteModel = '',
+  supportsQrPreparation = false,
   shareUrl,
   selectedFile,
   savedTarget,
@@ -164,6 +165,7 @@ function discardQrCue() {
 async function prepareQrCue(image) {
   if (preparingQr || publishing || !connected) return;
   const ticket = ++qrTicket, version = screen.version;
+  if (!supportsQrPreparation) return version;
   preparingQr = true;
   updatePresence();
   try {
@@ -377,7 +379,7 @@ function updateRecording() {
 }
 function setScreen(next, previous, revision) {
   if (!next || next.version < screen.version) return;
-  screen = next;
+  screen = scheduledScreen(next);
   if (previous && revision >= qrRevision) {
     history = previous;
     renderHistory();
@@ -600,6 +602,7 @@ function snapshot(s) {
   asrReady = s.asrReady;
   modelReady = s.modelReady;
   quoteModel = s.quoteModel || '';
+  supportsQrPreparation = s.qrPreparation === true;
   readPresence(s);
   shareHost = s.lan;
   updateLook();
