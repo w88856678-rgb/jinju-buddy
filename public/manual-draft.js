@@ -39,6 +39,9 @@ export function bindManualDraft(field, publish) {
       if (!current()) return;
       const controller = new AbortController();
       request = controller;
+      const waiting = setTimeout(() => {
+        if (current()) status.textContent = 'Luna 仍在整理，你可以继续编辑。';
+      }, 3000);
       try {
         const result = await api('manual-draft', 'POST', { text }, controller.signal);
         await fontReady;
@@ -60,9 +63,10 @@ export function bindManualDraft(field, publish) {
         send.disabled = busy;
       } catch (error) {
         if (!current() || controller.signal.aborted) return;
-        status.textContent = error.status === 429 ? error.message : '整理暂时未完成，合规原稿仍可发送。';
+        status.textContent = error.status === 429 ? error.message : '这次整理未完成，可以重试。';
         retry.hidden = false;
       } finally {
+        clearTimeout(waiting);
         if (request === controller) request = undefined;
       }
     };

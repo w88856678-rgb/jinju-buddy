@@ -48,7 +48,7 @@ async function attempt(token, messages, limit, timeout, charge, model = quoteMod
 
 export function requestManualDraft(token, messages, charge, signal) {
   if (!token) throw new Error('尚未配置 GPT-6 Luna 密钥');
-  return attempt(token, messages, 170, 4500, charge, 'gpt-6-luna', signal);
+  return attempt(token, messages, 170, 8000, charge, 'gpt-6-luna', signal);
 }
 
 export async function requestEditorial(token, messages, limit, charge, deadline) {
