@@ -1,12 +1,14 @@
 import { createScene } from './live/scene.js?v=motion-cues-5';
 import { motionAssets, newScreenId } from './live/display-assets.js?v=motion-cues-5';
-import { stageLook, fontReady } from './live/led-layout.js';
+import { stageLook } from './live/led-layout.js';
 import { setClock, serverNow, setQr } from './live/ui.js?v=motion-cues-5';
 import { quoteRemaining } from './live/show-timing.js?v=motion-cues-5';
 
 const query = new URLSearchParams(location.search);
-const room = query.get('room') === 'rehearsal' ? 'rehearsal' : 'public-demo';
-const remote = 'https://jinju-buddy-stage-sync.w88856678.chatgpt.site/v1/' + room;
+// Older cached shells may still load this module separately.
+if (!window.buddyFeed) await import('./audience-connect.js');
+const feed = window.buddyFeed;
+const remote = feed.remote;
 const stage = document.getElementById('stage'),
   overlay = document.getElementById('connection'),
   message = document.getElementById('message');
@@ -20,32 +22,16 @@ let latest = -1,
   seq = 0,
   lastReceipt = 0,
   connected = false;
-let checking = false,
-  timer,
-  failures = 0,
-  pending;
-async function get(suffix) {
-  const res = await fetch(remote + suffix, {
-    cache: 'no-store',
-    credentials: 'omit',
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!res.ok) throw new Error('服务暂时不可用');
-  return res;
-}
-function receipt(visible = !document.hidden && connected) {
+let pending;
+function receipt(visible = !document.hidden && connected && drawn >= 0 && drawn === latest) {
   lastReceipt = Date.now();
   fetch(remote + '/view/' + viewer, {
-    method: 'POST',
-    credentials: 'omit',
-    keepalive: true,
-    body: JSON.stringify({ seq: ++seq, version: drawn, visible, warm: Boolean(scene.assets & motionAssets.hello),
-      assets: scene.assets }),
+    method: 'POST', credentials: 'omit', keepalive: true,
+    body: JSON.stringify({ seq: ++seq, version: drawn, visible,
+      warm: Boolean(scene.assets & motionAssets.hello), assets: scene.assets }),
   }).catch(() => {});
 }
-scene.onAssets(() => {
-  if (connected && !document.hidden) receipt();
-});
+scene.onAssets(() => { if (connected && !document.hidden) receipt(); });
 function inlineQr(value) {
   if (typeof value !== 'string' || !value || value.length > 16000) return null;
   try {
@@ -57,17 +43,23 @@ function inlineQr(value) {
 async function paint(screen) {
   const version = screen.version;
   if (screen.kind === 'qr' && imageId !== screen.image) {
-    const file = inlineQr(screen.qrPng) || await (await get('/qr/' + screen.image)).blob();
-    if (version !== latest) return;
+    let file = inlineQr(screen.qrPng);
+    if (!file) {
+      const response = await fetch(remote + '/qr/' + screen.image, {
+        credentials:'omit', signal:AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw Error('二维码暂未加载');
+      file = await response.blob();
+    }
+    if (version !== latest || !connected) return;
     setQr(file);
     imageId = screen.image;
   }
-  if (screen.kind === 'quote') await fontReady;
   if (version !== latest || !(await scene.show(screen))) return;
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   if (
     version !== latest ||
-    document.hidden ||
+    !connected || document.hidden ||
     (screen.kind === 'quote' && quoteRemaining(screen, serverNow()) === 0)
   )
     return;
@@ -83,58 +75,38 @@ function offline(label) {
   overlay.hidden = false;
   message.textContent = label;
 }
-async function update() {
-  clearTimeout(timer);
-  if (checking || document.hidden) return;
-  checking = true;
-  try {
-    const start = performance.now();
-    const state = await (await get('/state')).json();
-    if (!state.online) {
-      offline('现场信号暂时中断，恢复后会自动显示。');
-      return;
-    }
-    setClock(state.serverNow, performance.now() - start, state.processingMs);
-    failures = 0;
-    connected = true;
-    overlay.hidden = true;
-    const screen = state.screen;
-    // A restored Mac database can start a new sequence of screen versions.
-    if (screen.version < latest) {
-      location.reload();
-      return;
-    }
-    if (screen.version !== latest) {
-      latest = screen.version;
-      drawn = -1;
-    }
-    if ((drawn !== latest || scene.missingQuote(screen)) && pending !== latest) {
-      pending = latest;
-      paint(screen)
-        .catch(() => {})
-        .finally(() => {
-          if (pending === screen.version) pending = undefined;
-        });
-    }
-    if (Date.now() - lastReceipt > 5000) receipt();
-  } catch {
-    if (++failures >= 2 || !connected) offline('正在重连现场，连上后会自动恢复。');
-  } finally {
-    checking = false;
-    if (!document.hidden) timer = setTimeout(update, connected ? 700 : 2000);
+function update() {
+  const packet = feed.current;
+  if (document.hidden) return;
+  if (packet.status !== 'live') {
+    const label = packet.status === 'offline' ? '现场信号暂时中断，恢复后自动显示。' :
+      packet.status === 'reconnecting' ? '正在重连现场…' : '正在连接现场…';
+    offline(label);
+    return;
   }
+  const { state, received, elapsed } = packet;
+  setClock(state.serverNow + performance.now() - received, elapsed, state.processingMs);
+  const screen = state.screen;
+  if (screen.version < latest) { location.reload(); return; }
+  connected = true;
+  overlay.hidden = true;
+  if (screen.version !== latest) { latest = screen.version; drawn = -1; }
+  if ((drawn !== latest || scene.missingQuote(screen)) && pending !== latest) {
+    pending = latest;
+    paint(screen).catch(() => {}).finally(() => {
+      if (pending === screen.version) pending = undefined;
+    });
+  }
+  if (Date.now() - lastReceipt > 5000) receipt();
 }
-document.getElementById('retry').onclick = update;
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    clearTimeout(timer);
-    drawn = -1;
-    receipt(false);
-  } else update();
-});
-window.addEventListener('pagehide', () => receipt(false));
-window.addEventListener('pageshow', update);
-window.addEventListener('online', update);
+function hide() {
+  drawn = -1;
+  connected = false;
+  receipt(false);
+}
+window.addEventListener('buddy-feed', update);
+document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
+window.addEventListener('pagehide', hide);
 async function fullscreen() {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -145,4 +117,6 @@ stage.ondblclick = fullscreen;
 document.addEventListener('keydown', (e) => {
   if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') fullscreen();
 });
+// Start the original standby animation while waiting for the first live snapshot.
+if (feed.current.status !== 'live') void scene.show({ kind:'idle', version:0, publishedAt:0 });
 update();

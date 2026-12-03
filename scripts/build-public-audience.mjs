@@ -46,3 +46,4 @@ for (const name of await readdir(join(src, 'assets'))) {
     await copyFile(join(src, 'assets', name), join(out, 'assets', name));
 }
 await copyFile(join(root, 'node_modules/jsqr/dist/jsQR.js'), join(out, 'jsqr.js'));
+await import('./build-audience-entry.mjs');

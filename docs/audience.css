@@ -1,51 +1,41 @@
-:root {
-  color-scheme: dark;
+html, body.stage-page {
+  margin: 0;
   background: #10243a;
   color: #f4f8fc;
-  font:
-    16px/1.6 system-ui,
-    sans-serif;
+  color-scheme: dark;
 }
-body {
-  margin: 0;
+.boot-standby::before {
+  content: '';
+  position: absolute;
+  top: 3.125%;
+  left: 0;
+  width: 21.09375%;
+  height: 84.375%;
+  background: var(--buddy-poster) center / contain no-repeat;
 }
-
 #connection {
   position: fixed;
-  inset: 0;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 1rem;
-  background: #10243a;
-}
-#connection[hidden] {
-  display: none;
-}
-#message {
-  margin: 0 1rem;
-  font-size: clamp(17px, 2vw, 22px);
-  text-align: center;
-}
-#connection div {
+  bottom: max(8px, env(safe-area-inset-bottom));
+  right: max(10px, env(safe-area-inset-right));
+  max-width: calc(100% - 20px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 1.3rem;
-}
-button,
-a {
-  font: inherit;
-  color: inherit;
-  text-underline-offset: 0.25em;
-}
-button {
-  cursor: pointer;
-  border: 1px solid #7591a8;
-  background: transparent;
+  gap: 4px 14px;
+  padding: 5px 10px;
+  border: 1px solid #436077;
   border-radius: 6px;
-  padding: 0.4rem 0.85rem;
+  background: #10243a;
+  color: #e0e9f1;
+  font: 14px/1.5 system-ui, sans-serif;
+  z-index: 5;
 }
-:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 4px;
+#connection[hidden] { display: none; }
+#connection div { display: flex; align-items: center; gap: 12px; }
+#connection p { margin: 0; }
+#connection button, #connection a { font: inherit; color: inherit; text-underline-offset: .2em; }
+#connection button { cursor: pointer; padding: 3px 7px; background: transparent; border: 1px solid #8297a8; border-radius: 4px; }
+#connection :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (max-height: 200px) {
+  #connection { right: 3px; bottom: 2px; padding: 1px 5px; font-size: 11px; }
 }
