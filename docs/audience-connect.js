@@ -4,7 +4,8 @@
   const room = new URLSearchParams(location.search).get('room') === 'rehearsal' ? 'rehearsal' : 'public-demo';
   const remote = 'https://jinju-buddy-stage-sync.w88856678.chatgpt.site/v1/' + room;
   const backoff = [300, 700, 1500, 3000, 5000];
-  let active, timer, misses = 0, lastClick = -Infinity;
+  const timeouts = [3000, 5500, 10000, 18000];
+  let active, timer, misses = 0, lastClick = -Infinity, lastTrip = 0;
   let current = { status: 'connecting' };
 
   function announce(value) {
@@ -18,7 +19,9 @@
     active?.abort();
     const controller = active = new AbortController();
     const start = performance.now();
-    const timeout = setTimeout(() => controller.abort(), misses ? 5500 : 3000);
+    // A slow but reachable relay must get enough time to answer on later attempts.
+    const budget = Math.max(timeouts[Math.min(misses, timeouts.length - 1)], Math.min(18000, 2 * lastTrip));
+    const timeout = setTimeout(() => controller.abort(), budget);
     let next = 700;
     try {
       const response = await fetch(remote + '/state', {
@@ -26,7 +29,8 @@
       });
       if (!response.ok) throw Error('连接暂不可用');
       const state = await response.json();
-      if (active !== controller || controller.signal.aborted) return;
+      if (active !== controller) return;
+      if (controller.signal.aborted) throw Error('请求超时');
       if (state.online === false) {
         misses++;
         next = backoff[Math.min(misses - 1, backoff.length - 1)];
@@ -37,7 +41,8 @@
           throw Error('画面尚未就绪');
         misses = 0;
         const received = performance.now();
-        announce({ status:'live', state, received, elapsed:received-start });
+        lastTrip = received - start;
+        announce({ status:'live', state, received, elapsed:lastTrip });
       }
     } catch {
       if (active !== controller) return;

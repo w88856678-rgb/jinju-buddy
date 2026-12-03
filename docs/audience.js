@@ -23,7 +23,8 @@ let latest = -1,
   lastReceipt = 0,
   connected = false;
 let pending;
-function receipt(visible = !document.hidden && connected && drawn >= 0 && drawn === latest) {
+// Presence is independent of a display acknowledgement. Only paint() assigns a nonnegative version.
+function receipt(visible = !document.hidden && connected) {
   lastReceipt = Date.now();
   fetch(remote + '/view/' + viewer, {
     method: 'POST', credentials: 'omit', keepalive: true,
